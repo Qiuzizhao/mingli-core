@@ -50,6 +50,7 @@
   "files": [
     "src",
     "types",
+    "docs",
     "README.md"
   ],
   "scripts": {
