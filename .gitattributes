@@ -1,0 +1,7 @@
+# 统一换行符，避免 Windows/macOS/Linux 协作时的无意义 diff
+* text=auto eol=lf
+
+# 二进制资源不做转换
+*.webp binary
+*.png binary
+*.woff2 binary
