@@ -6,6 +6,23 @@
 历法与日签规则在 1900–2100 全量日期上与基准引擎逐字节对拍一致；
 八字运势、奇门起局、七政四余星历为完整实现，各有独立验证（见「验证」）。
 
+## 目录
+
+- [现在支持什么](#现在支持什么)
+- [三条设计约定](#三条设计约定)
+- [安装](#安装)
+- [快速开始](#快速开始)
+- [项目结构](#项目结构)
+- [API 参考](#api-参考)
+- [常见用法与注意事项](#常见用法与注意事项)
+- [核心算法要点](#核心算法要点)
+- [算法细节：每个手法具体怎么算](#算法细节每个手法具体怎么算)
+- [口径与流派（重要）](#口径与流派重要)
+- [精度](#精度)
+- [验证](#验证)
+- [能力边界](#能力边界)
+- [工具与测试](#工具与测试)
+
 ## 现在支持什么
 
 | 模块 | 能力 | 实现性质 |
@@ -23,14 +40,37 @@
 2. **算法与语料分离**：规则在 `src/*`，文案语料在 `src/data/lookups.js`，可用 `setLookups()` 整包替换；
 3. **可复现**：所有"看起来随机"的字段（宜忌抽取）用日期种子做成确定性输出，可做快照测试。
 
-## 安装与使用
+## 安装
 
 ```bash
-npm install
-npm test              # 51 个用例
-npm run verify        # 自包含的三套全量验证（八字 / 奇门 / 天文）
-# 另有可选的历法对拍：npm run verify:calendar（需提供基准引擎路径，见「验证」）
+npm install mingli-core          # 发布后从 npm 安装
+npm install <git-url>            # 或直接从 git 安装
 ```
+
+本仓库内开发与自测：
+
+```bash
+npm install                      # 唯一运行时依赖：lunar-javascript（万年历/节气/农历）
+npm test                         # 51 个用例
+npm run verify                   # 自包含的三套全量验证（八字 / 奇门 / 天文）
+npm run verify:calendar          # 可选：与外部基准引擎对拍（路径见「验证」）
+```
+
+**运行环境**：Node ≥ 18，纯 ESM（不含 CJS 构建）。库内无 `node:fs`、无 JSON 导入、无动态 require，
+浏览器与打包器（Vite / webpack / Rollup）可直接引用；网络请求只出现在报告层（调用 LLM 时）。
+
+按需引入可用子路径（`exports` 已声明，利于 tree-shaking）：
+
+```js
+import { getDailyCheckin } from "mingli-core/calendar";
+import { baziChart, baziYun } from "mingli-core/bazi";
+import { qimenPan } from "mingli-core/qimen";
+import { qizhengChart, synastry } from "mingli-core/qizheng";
+import { buildBaziReport } from "mingli-core/report";
+import lookups from "mingli-core/data/lookups";   // 原始语料表
+```
+
+## 快速开始
 
 ```js
 import {
@@ -91,6 +131,296 @@ qimenReport.qimenDetail;  // 渲染器同构九宫（算法）
 ```
 
 浏览器 / 打包器同样可用：库内无 `node:fs`、无 JSON 导入、无动态 require。
+
+## 项目结构
+
+```
+src/
+├─ index.js                统一出口：把下面各模块全部再导出
+├─ calendar/               历法与四柱（确定性计算，无 IO、无网络）
+│  ├─ constants.js         干支 / 生肖 / 五行 / 建除 / 节气→月支 / 藏干 / 十神表 / 煞方向
+│  ├─ wuxing.js            五行生克、阴阳、十神判定
+│  ├─ jieqi.js             节气日期表（日期级，换柱用）+ 24 节气精确时刻 + 最近节气查询
+│  ├─ ganzhi.js            年 / 月 / 日 / 时柱（五虎遁、五鼠遁）、时支序
+│  ├─ daily.js             日签 getDailyCheckin() 与 verifyDaily()
+│  └─ pillars.js           四柱与完整排盘：baziPillars / baziPillarsExact / baziChart /
+│                          baziChartDisplay / gongWei / lunarOf
+├─ bazi/                   八字扩展（依赖 calendar）
+│  ├─ jiazi.js             六十甲子表与索引运算
+│  ├─ nayin.js             纳音（60 甲子 → 30 音）
+│  ├─ xun.js               旬首与旬空
+│  ├─ changsheng.js        十二长生
+│  ├─ shensha.js           神煞表与排神煞
+│  └─ yun.js               起运 / 大运 / 流年
+├─ qimen/                  奇门遁甲（依赖 calendar、bazi 的甲子与旬空）
+│  ├─ ju.js                定局：节气、符头、三元、局数表、阴阳遁、超接置闰
+│  └─ pan.js               排盘：地盘三奇六仪、值符值使、天盘转盘、八门、八神、状态标记、
+│                          渲染器同构输出
+├─ qizheng/                七政四余（自包含）
+│  ├─ astro/julian.js      儒略日 / ΔT / 黄赤交角 / 岁差 / 坐标换算
+│  ├─ astro/sun.js         太阳视黄经
+│  ├─ astro/moon.js        太阴黄经黄纬
+│  ├─ astro/planets.js     五星地心位置、逆行判定
+│  ├─ astro/remainders.js  四余（罗睺 / 计都 / 月孛 / 紫气）
+│  ├─ mansions.js          二十八宿宿度表、十二宫 / 十二次
+│  └─ chart.js             星盘组装、相位、合盘评分
+├─ report/                 内容层（唯一会联网的部分）
+│  ├─ llm.js               LLM 客户端：OpenAI 兼容协议 / 环境变量 / 可注入
+│  ├─ schema.js            输出结构定义 + 结构校验 + 三个模块的提示词
+│  ├─ generator.js         三个 build*Report 入口
+│  └─ errors.js            LlmNotConfiguredError / ReportShapeError
+├─ data/                   语料（气场文案 / 宜忌池 / 五行配色）
+│  ├─ index.js             getLookups / setLookups / resetLookups
+│  └─ lookups.js           内置语料（由 tools/build-lookups.mjs 生成，请勿手改）
+└─ utils/
+   ├─ random.js            FNV-1a / mulberry32 / 确定性抽样
+   └─ validate.js          日期、时间、小时校验
+
+types/index.d.ts           公共 API 类型声明
+tools/                     开发与校验工具（不参与运行时）
+test/                      node:test 用例
+```
+
+**依赖方向**是单向的，不会成环：
+
+```
+utils  ←  calendar  ←  bazi  ←  qimen
+                     ←  report  ←（bazi / qimen / qizheng 的盘面数据）
+        qizheng    ←（自包含）
+```
+
+也就是说：**算法层永远不依赖报告层**。你可以只用 `mingli-core/calendar`、`/bazi`、`/qimen`、`/qizheng`
+而不引入任何网络代码。
+
+**想改什么，动哪里**：
+
+| 想做的事 | 改这里 |
+|---|---|
+| 加一条日签字段（如新增宜忌维度） | `calendar/daily.js` + `data/lookups.js` |
+| 调整换柱口径 / 晚子时 | `calendar/pillars.js`、`calendar/ganzhi.js` |
+| 加神煞、改长生表 | `bazi/shensha.js`、`bazi/changsheng.js` |
+| 改起运折算 / 加大运步数 | `bazi/yun.js` |
+| 改奇门定局（拆补 ↔ 置闰） | `qimen/ju.js` |
+| 改八门步法、状态标记判据 | `qimen/pan.js` |
+| 换星历精度 / 加星体 | `qizheng/astro/*` |
+| 换宿度体系 / 紫气约定 | `qizheng/mansions.js`、`qizheng/astro/remainders.js` |
+| 改提示词 | `report/schema.js` |
+| 换 LLM / 网关 | `report/llm.js`（或直接注入自己的 client） |
+| 换语料文案 | `data/lookups.js` 或运行时 `setLookups()` |
+
+## API 参考
+
+### 日历与排盘（`mingli-core/calendar`）
+
+| API | 返回 |
+|---|---|
+| `getDailyCheckin(dateStr)` | `{ solarDate, lunarDate, ganzhi, chongSha, jianChu, luckyColor, aura, yi, ji }` |
+| `verifyDaily(dateStr, expected)` | 逐字段比对结果 `{ solarDate, lunarDate, …, yiInPool, jiInPool, all }` |
+| `baziChart(input, opts?)` | 完整排盘（字段见下） |
+| `baziChartDisplay(chart)` | 结果页同构视图 `{ 年柱: { 主星, 天干, 地支, 藏干, 副星 }, … }` |
+| `baziPillars(dateStr, hour?, opts?)` | `{ yearGZ, monthGZ, dayGZ, hourGZ }`（日期级换柱） |
+| `baziPillarsExact(dateStr, hour?, minute?, opts?)` | 同上，但按**交节时刻**换柱 |
+| `gzYear(dateStr)` / `gzMonth(dateStr, yearGZ)` / `gzDay(dateStr)` / `gzHour(dayGan, hour)` | 单柱干支 |
+| `hourPillar(dateStr, hour, lateZiHour?)` / `hourZhi(hour)` / `hourZhiIndex(hour)` | 时柱 / 时支 / 时支序 |
+| `jieDatesFor(year)` | 十二"节"的日期表 `{ 立春: ["YYYY-MM-DD", …], … }` |
+| `solarTermsFor(year)` | 二十四节气的**精确交节时刻** `{ 春分: { y, m, d, hour, minute, date, time }, … }` |
+| `lastJieBefore(dateStr)` / `lastSolarTermBefore(dateStr, time?)` | 最近的节 / 节气 |
+| `tenGod(dayGan, otherGan)` | 十神 |
+| `wuXingOfGan` / `wuXingOfZhi` / `yinYangOfGan` / `yinYangOfZhi` / `sheng` / `ke` / `shengWo` / `keWo` | 五行与阴阳换算 |
+| `hiddenStems(zhi)` | 地支藏干数组 |
+| `lunarOf(dateStr)` | `{ monthInChinese, dayInChinese, text, yearInGanZhi, jieQi }` |
+
+`baziChart` 入参：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `date` | `string` | **必填**，`YYYY-MM-DD` |
+| `time` | `string` | `HH:mm`；与 `hour`/`minute` 二选一 |
+| `hour` / `minute` | `number` | 小时 0-23、分钟 0-59 |
+| `name` / `place` | `string` | 可选，原样透传（用于报告文案） |
+| `sex` | `"male"` / `"female"` | 可选；给了才能排大运 |
+
+`baziChart` 选项：`termBoundary: "date" \| "exact"`（默认 `date`）、`lateZiHour: "next" \| "same"`（默认 `next`）。
+
+`baziChart` 返回字段：`input`、`solar`、`lunar`、`pillars`、`columns`、`dayMaster`、`monthLing`、
+`wuXingCount`、`missingWuXing`、`termBoundary`、`lateZiHour`、`naYin`、`changSheng`、`xunKong`、
+`gongWei`、`shenSha`。
+其中 `columns[].*` 为 `{ name, gz, gan, zhi, ganWuXing, zhiWuXing, ganYinYang, zhiYinYang, tenGod,
+hidden[{ gan, wuXing, tenGod }], naYin, xun, xunKong, xunKongText, diShi }`。
+
+### 八字运势（`mingli-core/bazi`）
+
+| API | 返回 |
+|---|---|
+| `baziYun(chart, opts?)` | `{ sex, forward, sect, qiYun, startSolar, startAgeText, daYun[] }` |
+| `daYunOfYear(yun, year)` | 该年所处的大运项（含该运的流年列表） |
+| `qiYun(dateStr, timeStr, forward, sect?)` | `{ forward, year, month, day, startSolar, sect }` |
+| `adjacentJie(dateStr, timeStr?)` | `{ prev, next }`（前后"节"及其精确时刻，起运折算用） |
+| `naYin(gz)` / `naYinWuXing(gz)` / `NAYIN` | 纳音 |
+| `xunShou(gz)` / `xunOf(gz)` / `xunKong(gz)` / `xunKongText(gz)` | 旬首与旬空 |
+| `diShi(gan, zhi)` / `diShiOf(gan)` / `CHANG_SHENG` | 十二长生 |
+| `shenShaOf(chart)` | `[{ name, source, zhi, hits }]`（`hits` 为命中的柱名） |
+| `jiaZiIndex(gz)` / `jiaZiAt(i)` / `shiftGanZhi(gz, steps)` / `JIA_ZI` | 六十甲子运算 |
+| `normalizeSex(sex)` / `addYMD({y,m,d}, addYears, addMonths, addDays)` | 辅助函数 |
+
+`baziYun` 选项：`{ sex, sect: 1 \| 2, daYunCount = 10, liuNianPerDaYun = 10, untilYear }`。
+`sex` 缺省取 `chart.input.sex`；都没有则抛 `TypeError`。
+
+### 奇门遁甲（`mingli-core/qimen`）
+
+| API | 返回 |
+|---|---|
+| `qimenPan({ date, time \| hour \| minute }, opts?)` | 完整盘面 |
+| `qimenPanByNumber(number, input, opts?)` | 报数起局（1-9 定局，符使仍按实际时辰） |
+| `dingJu(dateStr, timeStr?, opts?)` | 定局结果 `{ term, usedTerm, yuan, fuTou, chaoshenDays, relation, leap, dun, yang, ju, method }` |
+| `fuTou(dateStr)` | `{ gz, date, yuan, yuanName, daysBefore }` |
+| `earthPlate(ju, yang)` | 地盘 `{ 宫号: 干 }` |
+| `toRendererBoard(pan)` | 9 宫数组（与结果页渲染器同构，前端零改动） |
+| `JU_TABLE` / `YANG_DUN_TERMS` / `YUAN_NAMES` | 二十四节气三元局数表 / 阳遁节气 / 三元名 |
+| `NUM_PALACE` / `PALACE_NUM` / `NUM_STAR` / `NUM_DOOR` / `SHEN8` / `YI_QI_ORDER` / `XUN_SHOU_YI` | 宫位、九星、八门、八神、六仪三奇、旬首对应表 |
+| `PALACE_WUXING` / `DOOR_WUXING` / `JI_XING` / `RU_MU` / `ZHI_PALACE` | 宫门五行、击刑、入墓、地支落宫 |
+
+`qimenPan` 选项：`{ method: "拆补" \| "置闰", ju, dun, lateZiHour }`。
+
+盘面字段：`date`、`judgeDate`（晚子时归次日后的实际起局日）、`lateZiHour`、`time`、`dayGZ`、`hourGZ`、
+`xunShou`、`xunYi`、`dun`、`yang`、`ju`、`yuan`、`method`、`term`、`usedTerm`、`relation`、
+`chaoshenDays`、`leap`、`zhiFu{ star, palace, num, seat, seatPalace }`、
+`zhiShi{ door, palace, num }`、`hourGanPalace`、`kong{ zhi, palaces }`、`yiMa{ zhi, num, palace }`、
+`cells[9]`、`byNum`（按宫号取）。
+
+`cells[]`：`{ num, gong, star, starJi, door, shen, earthGan, skyGan, kong, menPo, menZhi, jiXing, ruMu,
+fuYin, fanYin, isCenter, yiMa, labels }`——`labels` 是中文标记（空亡/门迫/击刑/入墓/伏吟/反吟/驿马/值符/时干）。
+
+### 七政四余（`mingli-core/qizheng`）
+
+| API | 返回 |
+|---|---|
+| `qizhengChart({ date, time \| hour \| minute, tz? })` | 星盘（11 曜） |
+| `aspectsBetween(a, b)` | `[{ a, b, aspect, angle, orb, exact }]` |
+| `synastry(a, b)` | `{ totalScore, dimensionScore[5], aspects, keyAspects, aspectCount, summary }` |
+| `sunLongitude(jdUT)` / `moonLongitude(jdUT)` / `planetLongitude(name, jdUT)` | 黄经（度） |
+| `planetGeocentric(name, jdTT)` / `isRetrograde(name, jdTT)` | 地心位置 / 逆行判定 |
+| `fourRemainders(jdTT)` | `{ 罗睺, 计都, 月孛, 紫气 }` |
+| `mansionOf(longitude, t)` / `mansionBoundaries(t)` / `signOf(longitude)` | 入宿 / 宿界 / 入宫 |
+| `setMansionTable(table)` / `resetMansionTable()` / `getMansionTable()` | 替换 / 复位宿度表 |
+| `setZiQiConfig(cfg)` / `getZiQiConfig()` | 紫气约定（周期 / 方向 / 历元） |
+| `julianDay` / `julianDayFromLocal` / `fromJulianDay` / `centuries` / `deltaT` / `obliquity` / `precessLongitude` / `eclipticToEquatorial` / `angularDistance` / `norm360` | 时间与坐标基础 |
+| `DIGNITY` / `ASPECTS` / `ASPECT_WEIGHT` / `SYNASTRY_RULES` / `PLANET_NAMES` / `ELEMENTS` / `TWELVE_SIGNS` / `TWELVE_CI` / `MANSIONS_J2000` | 庙旺表、相位、权重、合盘规则、行星根数、宿度表 |
+
+星盘字段：`input{ date, time, tz }`、`julianDayUT`、`deltaTSeconds`、`obliquity`、`bodies[11]`、
+`byName`（按曜名取）、`日曜`、`月曜`、`elongation`（日月黄经差）。
+`bodies[]`：`{ body, isRemainder, longitude, latitude, sign, signCi, signDegree, mansion, mansionDegree,
+mansionStar, retrograde, dignity, ra, dec, distanceKm? / distanceAu? }`。`tz` 默认 `+8`。
+
+### 报告生成（`mingli-core/report`）
+
+| API | 返回 |
+|---|---|
+| `buildBaziReport(input, opts?)` | `{ coreElem, coreMagnetic, fourPillars, recommendations, luckCycles, chart, yun }` |
+| `buildQimenReport(input, opts?)` | `{ Summary, Overview, CoreSolution, IndepthAnalysis, yiMa, qimenDetail, pan, question }` |
+| `buildQizhengReport(input, opts?)` | `{ profile, Analysis, relationship, trendAnalysis, charts, synastry, transits }` |
+| `llmEnabled(opts?)` | 是否已配置可用 LLM（前置检查用） |
+| `createOpenAiCompatClient(config)` | LLM 客户端（OpenAI 兼容协议） |
+| `clientFromEnv(env?)` / `setDefaultLlmClient(c)` / `getDefaultLlmClient()` / `resolveLlmClient(c)` | 客户端来源与注入 |
+| `assertReportShape(kind, data)` | 结构校验；不通过抛 `ReportShapeError` |
+| `baziPrompts` / `qimenPrompts` / `qizhengPrompts` | `{ system, user }`，可自行取用或改造 |
+| `REPORT_SHAPES` / `BAZI_SHAPE` / `QIMEN_SHAPE` / `QIZHENG_SHAPE` | 结构描述表 |
+| `MingliReportError` / `LlmNotConfiguredError` / `ReportShapeError` | 错误类型 |
+
+`opts` 只有 `{ llm }`：未传则用 `setDefaultLlmClient()` 注入的客户端，其次按环境变量惰性构造。
+**没有 `forceTemplate` 这类选项**——报告不做兜底。
+
+报告入参：
+
+| 模块 | 入参 |
+|---|---|
+| 八字 | `{ date, time, hour, minute, name, sex, place }`（同 `baziChart`） |
+| 奇门 | `{ question, date?, time?, number? }`——`date`/`time` 缺省取当前时刻；给 `number` 则报数起局 |
+| 七政 | `{ people: [{ name, date, time, hour, minute, place, sex, tz }], relationship }` |
+
+### 语料与工具（`mingli-core`）
+
+| API | 说明 |
+|---|---|
+| `getLookups()` / `setLookups(lookups)` / `resetLookups()` / `builtinLookups` | 读取 / 整包替换 / 复位语料 |
+| `pickSeeded(list, n, seed)` / `mulberry32(seed)` / `fnv1a(str)` / `hashStr` | 确定性随机工具 |
+| `parseTime(t)` / `assertDateStr(s)` / `assertHour(h)` | 输入解析与校验（非法输入抛 `TypeError` / `RangeError`） |
+
+## 常见用法与注意事项
+
+**输入格式**：`date` 必须是 `YYYY-MM-DD`（严格，`2026-2-10` 会抛错），`time` 是 `HH:mm`。
+算法层不做"猜你想要"的修正——非法输入直接抛 `TypeError` / `RangeError`。
+
+**时区**：八字与奇门用本地日期时间，不做时区换算；七政四余的星历需要真实时刻，
+按 `tz`（默认 `+8`）换算成世界时，跨时区用户务必显式传 `tz`。
+
+**口径都是显式选项**，不做隐式猜测：
+
+```js
+baziChart({ date, time, sex }, { termBoundary: "exact", lateZiHour: "same" }); // 换柱口径 / 晚子时
+qimenPan({ date, time }, { method: "置闰" });                                 // 拆补 ↔ 置闰
+baziYun(chart, { sect: 2 });                                                  // 起运折算流派
+```
+
+默认值与差异示例见「口径与流派」。
+
+**报告必须配 LLM**，失败语义固定：
+
+```js
+import {
+  buildBaziReport, llmEnabled, createOpenAiCompatClient,
+  LlmNotConfiguredError, ReportShapeError,
+} from "mingli-core";
+
+const llm = createOpenAiCompatClient({ apiKey: process.env.MINGLI_LLM_KEY });
+if (!llmEnabled({ llm })) throw new Error("报告入口应禁用");   // 建议在服务启动时检查一次
+
+try {
+  const report = await buildBaziReport(input, { llm });
+} catch (e) {
+  if (e instanceof LlmNotConfiguredError) { /* 未配置 LLM：禁用入口或提示配置 */ }
+  else if (e instanceof ReportShapeError) { /* 模型返回结构不合格，e.problems 列出问题路径 */ }
+  else { /* 超时 / HTTP 错误：原样抛出，由调用方决定重试或上报 */ }
+}
+```
+
+**只用盘面、不生成报告**：只 import 算法子路径即可，全程不涉及网络。
+
+**自定义 LLM（自建网关 / 换模型）**：只要提供带 `enabled` 与 `json(system, user)` 的对象：
+
+```js
+const myGateway = {
+  enabled: true,
+  async json(system, user) {
+    const r = await fetch("https://my-gateway/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ system, user }),
+    });
+    return r.json();            // 必须返回符合该模块 schema 的对象
+  },
+};
+await buildQimenReport({ question: "今年适合换工作吗？" }, { llm: myGateway });
+```
+
+环境变量走 `clientFromEnv()`：`MINGLI_LLM_KEY` / `MINGLI_LLM_BASE` / `MINGLI_LLM_MODEL`
+（兼容旧名 `AURACLE_LLM_*`），也可用 `setDefaultLlmClient()` 全局注入一次。
+
+**替换语料**（气场文案 / 宜忌池 / 五行配色）：
+
+```js
+import { setLookups, getLookups, resetLookups } from "mingli-core";
+
+setLookups({
+  ...getLookups(),
+  aura: { "除|乙": "自定义文案" },
+  yiJiPool: { "除|乙": { yi: ["…"], ji: ["…"] } },
+});
+resetLookups();   // 复位为内置语料
+```
+
+**并发与缓存**：算法层是纯函数、无共享可变状态，可并发调用；节气表按年缓存
+（`clearJieQiCache()` 可清空），同年反复排盘不会重复计算。
 
 ## 核心算法要点
 
@@ -651,26 +981,15 @@ MINGLI_BASELINE_ENGINE=/path/to/calendar-engine.mjs npm run verify:calendar
 - **地点**：星历按时区偏移（默认 +8）换算，**未内置城市 → 时区映射**；不做地平坐标，因此不需要经纬度。
 - **未包含**：紫微斗数、六壬、择日；神煞只收录各派一致的常用项。
 
-## 目录结构
+## 工具与测试
 
-```
-src/
-  index.js                 统一出口
-  calendar/                历法：常量 / 五行十神 / 节气 / 干支 / 日签 / 排盘
-  bazi/                    六十甲子 / 纳音 / 旬空 / 十二长生 / 神煞 / 大运流年
-  qimen/                   定局（节气三元、超接置闰）/ 排盘（转盘九星八门八神）
-  qizheng/
-    astro/                 儒略日与 ΔT / 太阳 / 太阴 / 五星 / 四余
-    mansions.js            二十八宿与十二宫
-    chart.js               星盘组装 / 相位 / 合盘
-  report/                  提示词 + 输出结构校验 + LLM 适配 + 生成器（无模板兜底）
-  data/                    可替换语料
-  utils/                   确定性随机、输入校验
-types/index.d.ts           公共 API 类型声明
-tools/
-  parity-check.mjs         与基准引擎对拍（历法/日签/四柱；路径由 MINGLI_BASELINE_ENGINE 提供）
-  parity-bazi.mjs          与 lunar-javascript 对拍（八字扩展）
-  parity-qimen.mjs         奇门排盘结构不变量自检
-  verify-astro.mjs         天文独立性验证
-  build-lookups.mjs        语料生成
-```
+| 工具 | 作用 | 运行依赖 |
+|---|---|---|
+| `tools/parity-bazi.mjs` | 与 lunar-javascript 对拍八字扩展（四柱/纳音/旬空/长生/命宫/起运/大运/流年） | 自包含 |
+| `tools/parity-qimen.mjs` | 奇门排盘结构不变量自检（值符随时干、九宫各藏一干、星门神各一次……） | 自包含 |
+| `tools/verify-astro.mjs` | 天文独立性检验（节气黄经、日月食时刻、行星物理约束与入宫锚点） | 自包含 |
+| `tools/parity-check.mjs` | 与外部基准引擎对拍历法 / 日签 / 四柱 | 需 `MINGLI_BASELINE_ENGINE` |
+| `tools/build-lookups.mjs` | 由 lookups.json 重新生成 `src/data/lookups.js` | 需源文件路径 |
+| `test/*.test.js` | 51 个用例：真实线上样本、手工可验算样本、已知天象锚点、失败语义 | `npm test`（node --test） |
+
+各工具的验证规模与结果见上一节「验证」。
