@@ -13,36 +13,39 @@ import { norm360, precessLongitude } from "./astro/julian.js";
  * 十二次名与十二宫一一对应（降娄=白羊、大梁=金牛……）。
  */
 
-/** 二十八宿：宿名 + 距星 + J2000 黄经（度） */
+/**
+ * 二十八宿：宿名 + 距星（按天文星名标注）+ J2000 黄经（度）。
+ * 距星取各宿的标准定位星；数值为该星在 J2000 历元的黄经，使用时按岁差平移到盘面日期。
+ */
 export const MANSIONS_J2000 = [
-  { name: "角", star: "角宿一 Spica", longitude: 203.83 },
-  { name: "亢", star: "亢宿一 κ Vir", longitude: 213.2 },
-  { name: "氐", star: "氐宿一 α Lib", longitude: 224.98 },
-  { name: "房", star: "房宿一 π Sco", longitude: 240.36 },
-  { name: "心", star: "心宿二 σ Sco", longitude: 246.72 },
-  { name: "尾", star: "尾宿四 μ Sco", longitude: 256.85 },
-  { name: "箕", star: "箕宿三 γ Sgr", longitude: 271.85 },
-  { name: "斗", star: "斗宿二 φ Sgr", longitude: 282.28 },
-  { name: "牛", star: "牛宿一 β Cap", longitude: 304.99 },
-  { name: "女", star: "女宿一 ε Aqr", longitude: 315.72 },
-  { name: "虚", star: "虚宿一 β Aqr", longitude: 323.53 },
-  { name: "危", star: "危宿一 α Aqr", longitude: 333.62 },
-  { name: "室", star: "室宿一 α Peg", longitude: 353.42 },
-  { name: "壁", star: "壁宿二 γ Peg", longitude: 2.98 },
-  { name: "奎", star: "奎宿九 η And", longitude: 8.9 },
-  { name: "娄", star: "娄宿三 β Ari", longitude: 33.2 },
-  { name: "胃", star: "胃宿一 35 Ari", longitude: 43.53 },
-  { name: "昴", star: "昴宿一 17 Tau", longitude: 59.3 },
-  { name: "毕", star: "毕宿一 ε Tau", longitude: 68.1 },
-  { name: "觜", star: "觜宿一 λ Ori", longitude: 83.75 },
-  { name: "参", star: "参宿三 δ Ori", longitude: 86.1 },
-  { name: "井", star: "井宿一 μ Gem", longitude: 95.72 },
-  { name: "鬼", star: "鬼宿一 θ Cnc", longitude: 124.75 },
-  { name: "柳", star: "柳宿六 δ Hya", longitude: 133.32 },
-  { name: "星", star: "星宿一 α Hya", longitude: 141.22 },
-  { name: "张", star: "张宿一 υ¹ Hya", longitude: 148.5 },
-  { name: "翼", star: "翼宿一 α Crt", longitude: 161.2 },
-  { name: "轸", star: "轸宿一 γ Crv", longitude: 190.2 },
+  { name: "角", star: "α Vir (Spica)", longitude: 203.83 },
+  { name: "亢", star: "κ Vir", longitude: 213.2 },
+  { name: "氐", star: "α Lib", longitude: 224.98 },
+  { name: "房", star: "π Sco", longitude: 240.36 },
+  { name: "心", star: "σ Sco", longitude: 246.72 },
+  { name: "尾", star: "μ Sco", longitude: 256.85 },
+  { name: "箕", star: "γ Sgr", longitude: 271.85 },
+  { name: "斗", star: "φ Sgr", longitude: 282.28 },
+  { name: "牛", star: "β Cap", longitude: 304.99 },
+  { name: "女", star: "ε Aqr", longitude: 315.72 },
+  { name: "虚", star: "β Aqr", longitude: 323.53 },
+  { name: "危", star: "α Aqr", longitude: 333.62 },
+  { name: "室", star: "α Peg", longitude: 353.42 },
+  { name: "壁", star: "γ Peg", longitude: 2.98 },
+  { name: "奎", star: "η And", longitude: 8.9 },
+  { name: "娄", star: "β Ari", longitude: 33.2 },
+  { name: "胃", star: "35 Ari", longitude: 43.53 },
+  { name: "昴", star: "17 Tau", longitude: 59.3 },
+  { name: "毕", star: "ε Tau", longitude: 68.1 },
+  { name: "觜", star: "λ Ori", longitude: 83.75 },
+  { name: "参", star: "δ Ori", longitude: 86.1 },
+  { name: "井", star: "μ Gem", longitude: 95.72 },
+  { name: "鬼", star: "θ Cnc", longitude: 124.75 },
+  { name: "柳", star: "δ Hya", longitude: 133.32 },
+  { name: "星", star: "α Hya", longitude: 141.22 },
+  { name: "张", star: "υ¹ Hya", longitude: 148.5 },
+  { name: "翼", star: "α Crt", longitude: 161.2 },
+  { name: "轸", star: "γ Crv", longitude: 190.2 },
 ];
 
 let mansionTable = MANSIONS_J2000;

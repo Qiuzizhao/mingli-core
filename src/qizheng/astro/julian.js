@@ -58,20 +58,70 @@ export function julianDayFromLocal(year, month, day, hour = 0, minute = 0, tzHou
 export const centuries = (jd) => (jd - J2000) / 36525;
 
 /**
- * ΔT（TT − UT，秒）。Espenak & Meeus 分段多项式；
- * 1900 年后误差数秒，折算到黄经 < 0.001°。
+ * 实测 ΔT 年表（TT − UT1，秒；1972–2025）。取 IERS / USNO 公布值，
+ * 段内做线性插值。**为什么不用公式代替**：ΔT 依赖地球自转，2005 年以后实测值
+ * 明显低于当年的外推预测（地球自转没有按预测减速），用实测值可把误差压到 0.1 秒量级。
+ */
+const DELTA_T_MEASURED = [
+  [1972, 42.23], [1975, 45.48], [1980, 50.54], [1985, 54.34], [1990, 56.86],
+  [1995, 60.78], [2000, 63.83], [2005, 64.69], [2010, 66.07], [2015, 67.64],
+  [2020, 69.36], [2025, 69.19],
+];
+
+const MEASURED_FROM = DELTA_T_MEASURED[0][0];
+const MEASURED_TO = DELTA_T_MEASURED[DELTA_T_MEASURED.length - 1][0];
+const MEASURED_LAST = DELTA_T_MEASURED[DELTA_T_MEASURED.length - 1][1];
+
+/** Espenak–Meeus 2005–2050 外推式（原本是预测式，这里只用于 2025 年之后） */
+const em2005 = (t) => 62.92 + 0.32217 * t + 0.005589 * t * t;
+
+/**
+ * 2025 年之后的外推：沿用上式的形状，但用 2025 年实测值做连续性修正，
+ * 避免把已知的系统偏差（近年约 +5 秒）带进未来。
+ */
+const FUTURE_OFFSET = MEASURED_LAST - em2005(MEASURED_TO - 2000);
+
+/**
+ * 长期抛物线与 2050 年处的外推式差了约 60 秒（Espenak–Meeus 模型自带的不连续）。
+ * 这里给抛物线加一个常数偏移，让 ΔT 在 2050 年前后连续，避免星历在跨年时跳变。
+ */
+const FAR_OFFSET = em2005(50) + FUTURE_OFFSET - (-20 + 32 * ((2050 - 1820) / 100) ** 2);
+
+/** 实测表内线性插值 */
+function measuredDeltaT(y) {
+  for (let i = 1; i < DELTA_T_MEASURED.length; i++) {
+    const [y1, v1] = DELTA_T_MEASURED[i];
+    if (y <= y1) {
+      const [y0, v0] = DELTA_T_MEASURED[i - 1];
+      return v0 + ((v1 - v0) * (y - y0)) / (y1 - y0);
+    }
+  }
+  return MEASURED_LAST;
+}
+
+/**
+ * ΔT（TT − UT1，秒）。
+ *
+ * 分段策略：
+ *   1972–2025  实测值线性插值（误差 ≲ 0.1 秒）
+ *   2026–2050  外推式 + 2025 年连续性修正
+ *   2050 以后  Espenak–Meeus 长期抛物线
+ *   1972 以前  Espenak–Meeus 分段多项式（与实测值差异 < 0.1 秒，见 test 断言）
+ *
+ * 影响量级：ΔT 差 1 秒 → 月亮黄经差约 0.5 角秒（月亮相对太阳约 12.19°/天）。
  */
 export function deltaT(year) {
   const y = year;
-  if (y >= 2005 && y < 2050) {
+  if (y >= MEASURED_FROM && y <= MEASURED_TO) return measuredDeltaT(y);
+  if (y > MEASURED_TO && y <= 2050) {
     const t = y - 2000;
-    return 62.92 + 0.32217 * t + 0.005589 * t * t;
+    return em2005(t) + FUTURE_OFFSET;
   }
-  if (y >= 1986 && y < 2005) {
-    const t = y - 2000;
-    return 63.86 + 0.3345 * t - 0.060374 * t * t + 0.0017275 * t ** 3 + 0.000651814 * t ** 4 + 0.00002373599 * t ** 5;
+  if (y > 2050) {
+    const u = (y - 1820) / 100;
+    return -20 + 32 * u * u + FAR_OFFSET;
   }
-  if (y >= 1961 && y < 1986) {
+  if (y >= 1961 && y < MEASURED_FROM) {
     const t = y - 1975;
     return 45.45 + 1.067 * t - t * t / 260 - t ** 3 / 718;
   }

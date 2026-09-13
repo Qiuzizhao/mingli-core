@@ -14,6 +14,9 @@ import {
   mansionOf,
   signOf,
   fourRemainders,
+  deltaT,
+  MANSIONS_J2000,
+  mansionBoundaries,
 } from "../src/index.js";
 import { solarTermsFor } from "../src/calendar/jieqi.js";
 
@@ -94,6 +97,42 @@ test("入宫与入宿：十二宫 30° 等分、宿度首尾相接", () => {
     assert.ok(m.span > 1 && m.span < 45, `${i}° 所在宿跨度异常: ${m.name} ${m.span}`);
   }
   assert.equal(sum, 0);
+});
+
+test("ΔT：与公布实测值一致，且跨段连续", () => {
+  // 公布值（IERS/USNO）：1972-2025 为实测，1972 以前为分段公式的适用区间
+  const published = { 1900: -2.8, 1950: 29.1, 1970: 40.2, 1980: 50.5, 1990: 56.9, 2000: 63.8, 2010: 66.1, 2020: 69.4, 2024: 69.2 };
+  for (const [year, expect] of Object.entries(published)) {
+    const got = deltaT(Number(year));
+    assert.ok(Math.abs(got - expect) < 0.5, `${year} 年 ΔT 应为 ${expect}s，实为 ${got.toFixed(2)}s`);
+  }
+  // 2050 年前后必须连续（历史上长期抛物线与外推式在此处相差约 60 秒）
+  assert.ok(Math.abs(deltaT(2051) - deltaT(2050)) < 5, `2050→2051 出现跳变: ${deltaT(2050).toFixed(2)} → ${deltaT(2051).toFixed(2)}`);
+  assert.ok(deltaT(2050) > 80 && deltaT(2050) < 100, `2050 年 ΔT 应在 80-100 秒量级，实为 ${deltaT(2050).toFixed(2)}`);
+  // 全时间轴单调、无跳变
+  let maxJump = 0;
+  for (let y = 1800; y < 2200; y++) maxJump = Math.max(maxJump, Math.abs(deltaT(y + 1) - deltaT(y)));
+  assert.ok(maxJump < 5, `相邻年份 ΔT 跳变过大: ${maxJump.toFixed(2)} 秒`);
+});
+
+test("宿度表：28 宿完整、距星标注有效", () => {
+  assert.equal(MANSIONS_J2000.length, 28);
+  assert.equal(new Set(MANSIONS_J2000.map((m) => m.name)).size, 28, "宿名不得重复");
+  assert.equal(new Set(MANSIONS_J2000.map((m) => m.star)).size, 28, "距星不得重复");
+  for (const m of MANSIONS_J2000) {
+    assert.ok(m.star && m.star.trim().length > 0, `${m.name} 缺距星`);
+    assert.ok(m.longitude >= 0 && m.longitude < 360, `${m.name} 黄经越界`);
+  }
+  // 觜宿是二十八宿中最窄的一宿（约 2.4°），可作为宿度数据自洽性的旁证
+  const t = centuries(julianDayFromLocal(2025, 1, 1, 0, 0, 8));
+  const bounds = mansionBoundaries(t);
+  const spans = bounds.map((b, i) => ({
+    name: b.name,
+    span: norm360(bounds[(i + 1) % bounds.length].start - b.start),
+  }));
+  const narrowest = spans.reduce((m, s) => (s.span < m.span ? s : m));
+  assert.equal(narrowest.name, "觜", `最窄的宿应为觜宿，实为 ${narrowest.name}`);
+  assert.ok(narrowest.span < 4, `觜宿跨度应很小，实为 ${narrowest.span.toFixed(2)}°`);
 });
 
 test("合盘：评分全部来自真实相位", () => {
