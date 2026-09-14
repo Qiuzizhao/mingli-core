@@ -55,14 +55,18 @@
   ],
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
+    "verify:types": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext test/types/usage.ts",
     "build:lookups": "node tools/build-lookups.mjs",
     "verify:calendar": "node tools/parity-check.mjs 1900 2100",
     "verify:bazi": "node tools/parity-bazi.mjs 11 1900 2100",
     "verify:qimen": "node tools/parity-qimen.mjs 1900 2100 7",
     "verify:astro": "node tools/verify-astro.mjs 1900 2100",
-    "verify": "npm run verify:bazi && npm run verify:qimen && npm run verify:astro"
+    "verify": "npm run verify:types && npm run verify:bazi && npm run verify:qimen && npm run verify:astro"
   },
   "dependencies": {
     "lunar-javascript": "^1.7.3"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
   }
 }

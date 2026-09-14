@@ -50,7 +50,7 @@ npm install <git-url>            # 或直接从 git 安装
 ```bash
 npm install                      # 唯一运行时依赖：lunar-javascript（万年历/节气/农历）
 npm test                         # 53 个用例
-npm run verify                   # 自包含的三套全量验证（八字 / 奇门 / 天文）
+npm run verify                   # 类型检查 + 自包含的三套全量验证（八字 / 奇门 / 天文）
 npm run verify:calendar          # 可选：与外部基准引擎对拍（路径见「验证」）
 ```
 
@@ -511,5 +511,6 @@ MINGLI_BASELINE_ENGINE=/path/to/calendar-engine.mjs npm run verify:calendar
 | `tools/parity-check.mjs` | 与外部基准引擎对拍历法 / 日签 / 四柱 | 需 `MINGLI_BASELINE_ENGINE` |
 | `tools/build-lookups.mjs` | 由 lookups.json 重新生成 `src/data/lookups.js` | 需源文件路径 |
 | `test/*.test.js` | 53 个用例：真实线上样本、手工可验算样本、已知天象锚点、失败语义 | `npm test`（node --test） |
+| `test/types/usage.ts` | 类型声明检查：用 `tsc --strict` 编译一份覆盖主要 API 的调用样例 | `npm run verify:types` |
 
 各工具的验证规模与结果见上一节「验证」。
