@@ -26,8 +26,13 @@ let ziQiConfig = { periodYears: 28, retrograde: false, epochJd: 2451545.0, epoch
 
 /** 覆盖紫气的约定（周期 / 方向 / 历元） */
 export function setZiQiConfig(config) {
-  ziQiConfig = { ...ziQiConfig, ...config };
-  return ziQiConfig;
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("紫气配置须为对象");
+  const { periodYears, retrograde, epochJd, epochLongitude } = { ...ziQiConfig, ...config };
+  if (!Number.isFinite(periodYears) || periodYears <= 0) throw new RangeError("紫气周期须为正的有限年数");
+  if (typeof retrograde !== "boolean") throw new TypeError("紫气逆行标记须为布尔值");
+  if (!Number.isFinite(epochJd) || !Number.isFinite(epochLongitude)) throw new RangeError("紫气历元与历元黄经须为有限数值");
+  ziQiConfig = { periodYears, retrograde, epochJd, epochLongitude };
+  return getZiQiConfig();
 }
 export const getZiQiConfig = () => ({ ...ziQiConfig });
 
@@ -36,10 +41,10 @@ export function fourRemainders(jdTT) {
   const t = centuries(jdTT);
   const node = meanAscendingNode(t);
   const perigee = meanPerigee(t);
-  const years = (jdTT - ziQiConfig.epochJd) / 365.2422;
-  const ziQi = norm360(
-    ziQiConfig.epochLongitude + (ziQiConfig.retrograde ? -1 : 1) * (360 / ziQiConfig.periodYears) * years
-  );
+  const { periodYears, retrograde, epochJd, epochLongitude } = ziQiConfig;
+  const years = (jdTT - epochJd) / 365.2422;
+  const phase = (years % periodYears) / periodYears * 360;
+  const ziQi = norm360(norm360(epochLongitude) + (retrograde ? -phase : phase));
   return {
     罗睺: norm360(node),
     计都: norm360(node + 180),

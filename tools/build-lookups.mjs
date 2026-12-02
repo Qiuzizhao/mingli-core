@@ -40,7 +40,8 @@ const header = `/**
 `;
 
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
-fs.writeFileSync(OUT, header + "const lookups = " + JSON.stringify(lookups, null, 2) + ";\n\nexport default lookups;\n", "utf8");
+fs.writeFileSync(OUT, header + 'import { freezeLookupTree } from "./freeze.js";\n\n' +
+  "const lookups = " + JSON.stringify(lookups, null, 2) + ";\n\nexport default freezeLookupTree(lookups);\n", "utf8");
 
 const size = (fs.statSync(OUT).size / 1024).toFixed(1);
 console.log(`[build-lookups] ${SOURCE}\n            -> ${OUT}  (${size} KB)`);

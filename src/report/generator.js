@@ -1,11 +1,15 @@
 import { baziChart } from "../calendar/pillars.js";
-import { parseTime } from "../utils/validate.js";
+import { solarTermsFor } from "../calendar/jieqi.js";
+import { yearGanZhi } from "../calendar/ganzhi.js";
+import { assertMinute } from "../utils/validate.js";
 import { qimenPan, qimenPanByNumber, toRendererBoard } from "../qimen/index.js";
-import { baziYun } from "../bazi/yun.js";
+import { baziYun, daYunOfDate } from "../bazi/yun.js";
 import { qizhengChart, synastry } from "../qizheng/chart.js";
 import { baziPrompts, qimenPrompts, qizhengPrompts, assertReportShape } from "./schema.js";
 import { resolveLlmClient } from "./llm.js";
 import { LlmNotConfiguredError } from "./errors.js";
+import { chinaReportClock } from "./clock.js";
+import { qizhengTransitText } from "./transits.js";
 
 /**
  * 报告生成器（内容层）。
@@ -24,51 +28,66 @@ export function llmEnabled(opts = {}) {
   return Boolean(client && client.enabled);
 }
 
-/** 取客户端（未配置就抛错）+ 调模型 + 结构校验 */
-async function generateNarrative({ kind, prompts, opts }) {
+function requireLlmClient(opts) {
   const client = resolveLlmClient(opts.llm);
   if (!client || !client.enabled) throw new LlmNotConfiguredError();
-  const raw = await client.json(prompts.system, prompts.user);
-  return assertReportShape(kind, raw);
+  return client;
+}
+
+/** 取客户端（未配置就抛错）+ 调模型 + 结构校验 */
+async function generateNarrative({ context, prompts, opts }) {
+  const client = requireLlmClient(opts);
+  const raw = await client.json(prompts.system, prompts.user, context);
+  return assertReportShape(context.kind, raw);
 }
 
 /**
  * 八字报告。
  * @param {object} input 见 baziChart
- * @param {object} [opts] { llm, chart?, yun?, sex?, termBoundary?, lateZiHour? }
+ * @param {object} [opts] { llm, chart?, yun?, sex?, sect?, termBoundary?, lateZiHour?, now? }
  */
 export async function buildBaziReport(input = {}, opts = {}) {
   const chart = opts.chart || baziChart(input, opts);
   let yun = opts.yun ?? null;
   if (!yun && (chart.input.sex || opts.sex)) {
-    yun = baziYun(chart, { sex: opts.sex ?? chart.input.sex });
+    yun = baziYun(chart, { sex: opts.sex ?? chart.input.sex, sect: opts.sect });
   }
+  const { date, time } = chinaReportClock(opts.now);
+  const calendarYear = Number(date.slice(0, 4));
+  const lichun = solarTermsFor(calendarYear).立春;
+  const year = `${date} ${time}` < lichun.time ? calendarYear - 1 : calendarYear;
+  const daYun = yun ? daYunOfDate(yun, date) : null;
+  const currentLuck = {
+    date, time,
+    liuNian: { year, ganZhi: yearGanZhi(year) },
+    daYun: daYun && { index: daYun.index, ganZhi: daYun.ganZhi, startDate: daYun.startDate, endDate: daYun.endDate },
+  };
   const narrative = await generateNarrative({
-    kind: "bazi",
-    prompts: baziPrompts({ chart, input: chart.input, yun }),
+    context: { kind: "bazi", chart, yun, currentLuck },
+    prompts: baziPrompts({ chart, input: chart.input, yun, currentLuck }),
     opts,
   });
-  return { ...narrative, chart, yun };
+  return { ...narrative, chart, yun, currentLuck };
 }
 
 /**
  * 奇门报告（一事一问）——基于真实时家奇门起局。
  *
  * @param {object} input { question, date, time, number }
- * @param {object} [opts] { llm, pan?, method?, lateZiHour? }
+ * @param {object} [opts] { llm, pan?, method?, lateZiHour?, now? }
  */
 export async function buildQimenReport(input = {}, opts = {}) {
   const question = input.question || "一事一问";
-  const now = new Date();
-  const date = input.date || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const time = input.time || `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const now = chinaReportClock(opts.now);
+  const date = input.date || now.date;
+  const time = input.time || now.time;
 
   const pan = opts.pan || (input.number != null
     ? qimenPanByNumber(input.number, { date, time }, opts)
     : qimenPan({ date, time }, opts));
 
   const narrative = await generateNarrative({
-    kind: "qimen",
+    context: { kind: "qimen", question, pan },
     prompts: qimenPrompts({ question, pan }),
     opts,
   });
@@ -85,44 +104,67 @@ export async function buildQimenReport(input = {}, opts = {}) {
  * 七政四余合盘报告——基于真实星曜位置与真实相位统计。
  *
  * @param {object} input { people:[{name,date,time,hour,minute,place,sex,tz}], relationship }
- * @param {object} [opts] { llm }
+ * @param {object} [opts] { llm, now? }
  */
 export async function buildQizhengReport(input = {}, opts = {}) {
-  const people = Array.isArray(input.people) ? input.people : [];
+  const client = requireLlmClient(opts);
+  const { people } = input;
+  if (!Array.isArray(people) || people.length !== 2 || !people[0]?.date || !people[1]?.date) {
+    throw new TypeError("七政四余合盘需要两人的出生日期");
+  }
   const relationship = input.relationship || "romance";
 
   const chartOf = (p) => {
-    if (!p || !p.date) return null;
-    const hour = p.time !== undefined ? parseTime(p.time).hour : p.hour;
-    try {
-      return qizhengChart({
-        date: p.date,
-        hour: hour === undefined ? 12 : Number(hour),
-        minute: p.minute ?? (p.time ? parseTime(p.time).minute : 0),
-        tz: p.tz,
-      });
-    } catch {
-      return null;
+    if (p.tz !== undefined && (!Number.isFinite(p.tz) || Math.abs(p.tz) > 14)) {
+      throw new RangeError("时区偏移应在 -14 至 +14 小时之间");
     }
+    const { date, time, hour, minute, tz } = p;
+    return qizhengChart({ date, time, hour, minute: time === undefined ? assertMinute(minute ?? 0) : undefined, tz });
   };
-  const charts = [chartOf(people[0]), chartOf(people[1])];
-  const pair = charts[0] && charts[1] ? synastry(charts[0], charts[1]) : null;
+  const charts = people.map(chartOf);
+  const pair = synastry(charts[0], charts[1]);
 
   // 当前流曜（木星/土星所在宫），作为趋势段的真实依据
   let transits = null;
   try {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const sky = qizhengChart({ date: today, hour: 12 });
-    transits = { 木星: sky.byName["木星"].sign, 土星: sky.byName["土星"].sign, date: today };
+    const { date, time } = chinaReportClock(opts.now);
+    const sky = qizhengChart({ date, time, tz: 8 });
+    const { 木星: jupiter, 土星: saturn } = sky.byName;
+    transits = {
+      木星: jupiter.sign, 土星: saturn.sign, date, time,
+      signBoundaries: { 木星: jupiter.signBoundary, 土星: saturn.signBoundary },
+    };
   } catch {
     transits = null;
   }
 
-  const narrative = await generateNarrative({
-    kind: "qizheng",
-    prompts: qizhengPrompts({ people, relationship, charts, synastry: pair, transits }),
-    opts,
+  const prompts = qizhengPrompts({ people, relationship, charts, synastry: pair, transits });
+  const transitNote = qizhengTransitText(transits);
+  const raw = await client.json(prompts.system, prompts.user, {
+    kind: "qizheng", people, charts, synastry: pair, transits, transitNote,
   });
-  return { ...narrative, charts, synastry: pair, transits };
+  const supplied = raw?.relationship?.dimensionScore;
+  const analyses = Array.isArray(supplied) && supplied.length === pair.dimensionScore.length
+    ? new Map(supplied.map((entry) => [entry?.dimension, entry?.analysis]))
+    : new Map();
+  const narrative = assertReportShape("qizheng", {
+    ...raw,
+    relationship: {
+      ...raw?.relationship,
+      totalScore: pair.totalScore,
+      estimated: pair.estimated,
+      assumedPeople: pair.assumedPeople,
+      dimensionScore: pair.dimensionScore.map(({ dimension, score }) => ({
+        dimension, score, analysis: analyses.get(dimension),
+      })),
+    },
+  });
+  if (pair.estimated) {
+    const peopleLabel = pair.assumedPeople.map((index) => `第${index}方`).join("、");
+    narrative.relationship.summary = `${peopleLabel}出生时刻缺省，合盘评分为暂估。 ${narrative.relationship.summary}`;
+  }
+  return {
+    ...narrative, charts, synastry: pair, transits,
+    trendAnalysis: { ...narrative.trendAnalysis, transitNote },
+  };
 }

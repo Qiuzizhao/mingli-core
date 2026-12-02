@@ -1,5 +1,6 @@
 import { Solar } from "lunar-javascript";
 import { JIE_TO_ZHI, PINYIN_JIE } from "./constants.js";
+import { assertDateStr, parseClockTime } from "../utils/validate.js";
 
 /**
  * 节气日期表（**日期级**）。
@@ -28,20 +29,19 @@ export const SOLAR_TERMS = [
 const TERM_SET = new Set(SOLAR_TERMS);
 const termsCache = new Map();
 
-/** 取 year 年的全部"节"日期（按节名分组、升序、去重） */
-export function jieDatesFor(year) {
+function cachedJieDatesFor(year) {
+  if (!Number.isSafeInteger(year)) throw new RangeError("节气年份须为整数");
   const key = String(year);
   if (jieCache.has(key)) return jieCache.get(key);
 
   const out = {};
-  for (const probe of [`${key}-01-01`, `${key}-06-30`, `${key}-12-31`]) {
-    const [y, m, d] = probe.split("-").map(Number);
-    const table = Solar.fromYmd(y, m, d).getLunar().getJieQiTable();
+  for (const [month, day] of [[1, 1], [6, 30], [12, 31]]) {
+    const table = Solar.fromYmd(year, month, day).getLunar().getJieQiTable();
     for (const [name, solar] of Object.entries(table)) {
       const cn = PINYIN_JIE[name] || name;
       if (!JIE_TO_ZHI[cn]) continue;
       const sd = solar.toYmd();
-      if (sd.startsWith(key)) (out[cn] ||= new Set()).add(sd);
+      if (solar.getYear() === year) (out[cn] ||= new Set()).add(sd);
     }
   }
 
@@ -51,21 +51,19 @@ export function jieDatesFor(year) {
   return res;
 }
 
+/** 取 year 年的全部"节"日期（按节名分组、升序、去重），返回独立快照。 */
+export function jieDatesFor(year) {
+  return Object.fromEntries(Object.entries(cachedJieDatesFor(year)).map(([name, dates]) => [name, dates.slice()]));
+}
+
 /** 清空节气缓存（长驻进程跨年后可选调用；不影响计算结果） */
 export function clearJieQiCache() {
   jieCache.clear();
   termsCache.clear();
 }
 
-/**
- * 二十四节气（含中气）的**精确交节时刻**。
- *
- * 与 jieDatesFor 的区别：那个只取十二"节"且精确到日（换柱用），
- * 这个取全部 24 节气并带时分（奇门定局、起运折算用）。
- *
- * @returns {Record<string, {y:number,m:number,d:number,hour:number,minute:number,date:string,time:string}>}
- */
-export function solarTermsFor(year) {
+function cachedSolarTermsFor(year) {
+  if (!Number.isSafeInteger(year)) throw new RangeError("节气年份须为有限整数");
   const key = String(year);
   if (termsCache.has(key)) return termsCache.get(key);
 
@@ -98,19 +96,24 @@ export function solarTermsFor(year) {
   return out;
 }
 
+/** 取二十四节气的精确交节时刻，返回独立快照。 */
+export function solarTermsFor(year) {
+  return Object.fromEntries(Object.entries(cachedSolarTermsFor(year)).map(([name, term]) => [name, { ...term }]));
+}
+
 /**
  * 取"距离指定时刻最近的、不晚于该时刻的节气"（含中气，用于奇门定局）。
  * @param {string} dateStr YYYY-MM-DD
- * @param {string} [timeStr] HH:mm
+ * @param {string} [timeStr] HH:mm 或 HH:mm:ss
  */
 export function lastSolarTermBefore(dateStr, timeStr = "00:00") {
-  const year = Number(dateStr.slice(0, 4));
-  const stamp = `${dateStr} ${timeStr}`;
+  const { year } = assertDateStr(dateStr);
+  const { time } = parseClockTime(timeStr);
+  const stamp = `${dateStr} ${time.length === 5 ? time + ":00" : time}`;
   let best = null;
-  for (let y = year - 1; y <= year + 1; y++) {
-    for (const [name, t] of Object.entries(solarTermsFor(y))) {
-      const s = `${t.date} ${String(t.hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}`;
-      if (s <= stamp && (!best || s > best.stamp)) best = { name, ...t, stamp: s };
+  for (let y = year - 1; y <= year; y++) {
+    for (const [name, t] of Object.entries(cachedSolarTermsFor(y))) {
+      if (t.time <= stamp && (!best || t.time > best.time)) best = { name, ...t, stamp: t.time.slice(0, 16) };
     }
   }
   return best;
@@ -122,11 +125,11 @@ export function lastSolarTermBefore(dateStr, timeStr = "00:00") {
  * @returns {{ name: string, date: string }}
  */
 export function lastJieBefore(dateStr) {
-  const year = Number(dateStr.slice(0, 4));
+  const { year } = assertDateStr(dateStr);
   let best = "";
   let bestDate = "";
   for (let y = year - 1; y <= year; y++) {
-    for (const [name, dates] of Object.entries(jieDatesFor(y))) {
+    for (const [name, dates] of Object.entries(cachedJieDatesFor(y))) {
       for (const sd of dates) {
         if (sd <= dateStr && sd > bestDate) {
           bestDate = sd;

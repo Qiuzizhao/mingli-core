@@ -70,10 +70,16 @@ test("verifyDaily：结构等价即可通过（宜忌顺序不可复现）", () 
   const checks = verifyDaily("2026-02-10", siteLike);
   assert.equal(checks.all, true);
   assert.equal(checks.yiInPool, true);
+  const reordered = Object.fromEntries(Object.entries(mine.luckyColor).reverse());
+  assert.equal(verifyDaily("2026-02-10", { ...mine, luckyColor: reordered }).all, true);
+  assert.equal(verifyDaily("2026-02-10", { ...mine, luckyColor: { ...reordered, mainColors: [] } }).luckyColor, false);
 
   const broken = verifyDaily("2026-02-10", { ...mine, ganzhi: "丙午年 庚寅月 甲子日" });
   assert.equal(broken.ganzhi, false);
   assert.equal(broken.all, false);
+  assert.equal(verifyDaily("2026-02-10", { ...mine, yi: [] }).yiInPool, false);
+  assert.equal(verifyDaily("2026-02-10", { ...mine, ji: undefined }).jiInPool, false);
+  assert.equal(verifyDaily("2026-02-10", { ...mine, yi: [mine.yi[0], mine.yi[0], mine.yi[2]] }).yiInPool, false);
 });
 
 test("输入校验：非法日期立即报错", () => {

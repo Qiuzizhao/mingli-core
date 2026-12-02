@@ -8,7 +8,33 @@ import {
   pickSeeded,
   fnv1a,
   mulberry32,
+  builtinLookups,
 } from "../src/index.js";
+
+test("配置输入、读取快照和日签色组相互隔离，无效配置保留旧值", () => {
+  const date = "2026-02-10";
+  const original = getDailyCheckin(date);
+  try {
+    const setup = getLookups();
+    setup.aura["除|乙"] = "更换成功";
+    const saved = setLookups(setup);
+    setup.aura["除|乙"] = "输入端修改";
+    saved.aura["除|乙"] = "返回值修改";
+    getLookups().aura["除|乙"] = "读取端修改";
+    const daily = getDailyCheckin(date);
+    daily.luckyColor.mainColors[0] = "外部修改";
+    daily.luckyColor.supportColors.length = 0;
+    assert.equal(getDailyCheckin(date).aura, "更换成功");
+    assert.deepEqual(getDailyCheckin(date).luckyColor, original.luckyColor);
+    assert.throws(() => setLookups({}), TypeError);
+    assert.throws(() => setLookups({ ...getLookups(), yiJiPool: { "除|乙": { yi: ["a", "a"], ji: [] } } }), TypeError);
+    assert.equal(getDailyCheckin(date).aura, "更换成功");
+    assert.throws(() => { builtinLookups.aura["除|乙"] = "修改内置数据"; }, TypeError);
+  } finally {
+    resetLookups();
+  }
+  assert.deepEqual(getDailyCheckin(date), original);
+});
 
 test("语料可整包替换（换写成自有话术）", () => {
   const original = getLookups();

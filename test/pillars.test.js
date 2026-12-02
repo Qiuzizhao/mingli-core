@@ -7,9 +7,24 @@ import {
   tenGod,
   hourZhiIndex,
   hourZhi,
+  gzDay,
+  gzYear,
+  gzHour,
+  lunarOf,
+  yearGanZhi,
+  assertHour,
   wuXingOfGan,
   yinYangOfGan,
 } from "../src/index.js";
+
+test("公历和干支查询拒绝非法日期、时刻与干支参数", () => {
+  for (const get of [gzDay, gzYear, lunarOf]) assert.throws(() => get("2026-02-30"), RangeError);
+  assert.throws(() => yearGanZhi(NaN), RangeError);
+  assert.throws(() => gzHour("错", 12), RangeError);
+  for (const hour of [24, false, null, ""]) assert.throws(() => assertHour(hour), RangeError);
+  assert.throws(() => hourZhiIndex(24), RangeError);
+  assert.equal(assertHour("08"), 8);
+});
 
 test("四柱：手工可验算的样本", () => {
   // 1995 = 乙亥年；8/15 在立秋(8/8)后 → 申月；乙年五虎遁「乙庚之岁戊为头」→ 寅戊…申甲 = 甲申

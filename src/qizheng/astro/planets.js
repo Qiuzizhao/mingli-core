@@ -1,12 +1,13 @@
-import { DEG, centuries, deltaT, norm360, precessLongitude } from "./julian.js";
-import { sunGeometric, nutationInLongitude } from "./sun.js";
+import { Body } from "#astronomy";
+import { DEG, centuries, norm360 } from "./julian.js";
+import { sunGeometric } from "./sun.js";
+import { geocentricOfDate, timeFromTT, ttFromUt1 } from "./precision.js";
 
 /**
  * 五星（水金火木土）地心黄经/黄纬。
  *
- * 轨道根数取 JPL "Keplerian Elements for Approximate Positions of the Major Planets"
- * （Standish，适用 1800–2050，行星黄经误差约 1–2 角分）；地球用 EM Bary 根数；
- * 地心位置做一次光行时迭代。超出 1800–2050 仍可计算，精度随时间缓降。
+ * 地心视位置使用 Astronomy Engine 的 VSOP87，含光行时、光行差及当日黄道转换。
+ * ELEMENTS 和 heliocentric 保留给直接使用 JPL 近似日心根数的调用方。
  */
 
 /** [a(AU), e, I(°), L(°), ϖ(°), Ω(°)] 及每儒略世纪变化率 */
@@ -79,44 +80,20 @@ export function heliocentric(name, t) {
  * @param {number} jdTT 力学时儒略日
  */
 export function planetGeocentric(name, jdTT) {
-  if (!ELEMENTS[name] || name === "地球") throw new TypeError(`未知行星: ${name}`);
-  const t = centuries(jdTT);
-  const earth = heliocentric("地球", t);
-  let p = heliocentric(name, t);
-  let dx = p.x - earth.x;
-  let dy = p.y - earth.y;
-  let dz = p.z - earth.z;
-  let dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-  // 光行时迭代（一次即可达角分级精度）
-  const lightDays = dist * 0.0057755183;
-  p = heliocentric(name, centuries(jdTT - lightDays));
-  dx = p.x - earth.x;
-  dy = p.y - earth.y;
-  dz = p.z - earth.z;
-  dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-  // 根数是 J2000 黄道坐标系，需加岁差平移到当日黄道（否则与日月不在同一参考系，
-  // 2000 年代约差 0.3°，足以让入宫日期差数天）
-  const longitude = norm360(precessLongitude(Math.atan2(dy, dx) / DEG, t) + nutationInLongitude(t));
-  const latitude = Math.atan2(dz, Math.sqrt(dx * dx + dy * dy)) / DEG;
-  return { longitude, latitude, distanceAu: dist };
+  if (!Object.hasOwn(PLANETS, name)) throw new TypeError(`未知行星: ${name}`);
+  return geocentricOfDate(PLANETS[name], timeFromTT(jdTT));
 }
 
 /** 行星地心黄经（输入儒略日 UT） */
 export function planetLongitude(name, jdUT) {
-  const year = 2000 + (jdUT - 2451545.0) / 365.25;
-  return planetGeocentric(name, jdUT + deltaT(year) / 86400);
+  return planetGeocentric(name, ttFromUt1(jdUT));
 }
 
-/** 是否逆行：比较 ±0.5 日的地心黄经变化 */
+/** 是否逆行：以 ±1 小时的地心黄经差分估计当前方向。 */
 export function isRetrograde(name, jdTT) {
-  const a = planetGeocentric(name, jdTT - 0.5).longitude;
-  const b = planetGeocentric(name, jdTT + 0.5).longitude;
-  let d = b - a;
-  if (d > 180) d -= 360;
-  if (d < -180) d += 360;
-  return d < 0;
+  const a = planetGeocentric(name, jdTT - 1 / 24).longitude;
+  const b = planetGeocentric(name, jdTT + 1 / 24).longitude;
+  return norm360(b - a + 180) < 180;
 }
 
 /** 太阳的地心黄经（供统一取用） */
@@ -124,4 +101,5 @@ export function sunLongitudeFromGeo(jdTT) {
   return sunGeometric(centuries(jdTT)).trueLong;
 }
 
-export const PLANET_NAMES = ["水星", "金星", "火星", "木星", "土星"];
+const PLANETS = { 水星: Body.Mercury, 金星: Body.Venus, 火星: Body.Mars, 木星: Body.Jupiter, 土星: Body.Saturn };
+export const PLANET_NAMES = Object.keys(PLANETS);

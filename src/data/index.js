@@ -1,4 +1,5 @@
 import DEFAULT_LOOKUPS from "./lookups.js";
+import { activeLookups, replaceLookups, restoreLookups } from "./store.js";
 
 /**
  * 语料（查表数据）访问层。
@@ -22,11 +23,9 @@ import DEFAULT_LOOKUPS from "./lookups.js";
  * @property {object} [meta]
  */
 
-let current = DEFAULT_LOOKUPS;
-
-/** 取当前生效的语料 */
+/** 取当前生效语料的独立快照。 */
 export function getLookups() {
-  return current;
+  return structuredClone(activeLookups());
 }
 
 /**
@@ -34,17 +33,14 @@ export function getLookups() {
  * @param {Lookups} lookups
  */
 export function setLookups(lookups) {
-  if (!lookups || typeof lookups !== "object") {
-    throw new TypeError("setLookups 需要传入语料对象");
-  }
-  current = lookups;
-  return current;
+  replaceLookups(lookups);
+  return getLookups();
 }
 
 /** 恢复为库内置语料 */
 export function resetLookups() {
-  current = DEFAULT_LOOKUPS;
-  return current;
+  restoreLookups();
+  return getLookups();
 }
 
 /** 库内置语料（只读引用） */

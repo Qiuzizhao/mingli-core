@@ -12,7 +12,7 @@
  */
 
 const DEFAULT_BASE = "https://api.deepseek.com";
-const DEFAULT_MODEL = "deepseek-v4-flash";
+const DEFAULT_MODEL = "deepseek-flash";
 const DEFAULT_TIMEOUT_MS = 25000;
 
 /**
@@ -60,30 +60,28 @@ export function createOpenAiCompatClient(config = {}) {
         payload.reasoning_effort = reasoningEffort;
         delete payload.temperature; // thinking 模式下部分模型不接受 temperature
       } else {
-        // 显式关闭模型默认深度推理：v4 系列默认 thinking 会让一次报告从 ~7s 涨到 ~90s，
-        // 且九成以上 token 花在推理上（实测 deepseek-v4-flash）。
+        // DeepSeek 默认开启深度推理，常规报告关闭以控制响应时间。
         payload.thinking = { type: "disabled" };
       }
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let res;
       try {
-        res = await fetchImpl(`${baseUrl}/chat/completions`, {
+        const res = await fetchImpl(`${baseUrl}/chat/completions`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
           body: JSON.stringify(payload),
           signal: controller.signal,
         });
+        if (!res.ok) throw new Error(`LLM HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+
+        const body = await res.json();
+        const content = body?.choices?.[0]?.message?.content || "";
+        if (!content) throw new Error("LLM empty response");
+        return JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ""));
       } finally {
         clearTimeout(timer);
       }
-      if (!res.ok) throw new Error(`LLM HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-
-      const body = await res.json();
-      const content = body?.choices?.[0]?.message?.content || "";
-      if (!content) throw new Error("LLM empty response");
-      return JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ""));
     },
   };
 

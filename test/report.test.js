@@ -35,10 +35,32 @@ const fakeLlm = (payload) => ({
   model: "fake-model",
   enabled: true,
   calls: 0,
-  async json() {
+  async json(_system, user, context) {
     this.calls += 1;
+    this.user = user;
+    this.context = context;
     return typeof payload === "function" ? payload() : payload;
   },
+});
+
+test("八字报告按北京时间确定当前运段与立春秒级流年，并提供给模型", async () => {
+  const input = { date: "1995-08-15", time: "14:59", sex: "female" };
+  const llm = fakeLlm(baziNarrative());
+  const run = (now) => buildBaziReport(input, { llm, sect: 2, now: new Date(now) });
+  const beforeYun = await run("2023-07-23T15:59:59Z");
+  assert.equal(beforeYun.currentLuck.daYun.ganZhi, "丙戌");
+  assert.match(llm.user, /当前大运: 丙戌/);
+  const afterYun = await run("2023-07-23T16:00:00Z");
+  assert.equal(afterYun.currentLuck.daYun.ganZhi, "丁亥");
+  assert.match(llm.user, /当前大运: 丁亥（2023-07-24至2033-07-23）/);
+
+  assert.deepEqual((await run("2026-02-03T20:02:07Z")).currentLuck.liuNian, { year: 2025, ganZhi: "乙巳" });
+  assert.match(llm.user, /当前流年: 2025年 乙巳/);
+  const afterLichun = await run("2026-02-03T20:02:08Z");
+  assert.deepEqual(afterLichun.currentLuck.liuNian, { year: 2026, ganZhi: "丙午" });
+  assert.match(llm.user, /2026-02-04 04:02:08/);
+  assert.match(llm.user, /当前流年: 2026年 丙午/);
+  assert.deepEqual(llm.context.currentLuck, afterLichun.currentLuck);
 });
 
 test("未配置 LLM：直接抛 LlmNotConfiguredError，绝不产出模板报告", async () => {
@@ -65,6 +87,11 @@ test("八字报告：文案全部来自 LLM，盘面数据来自算法", async (
   // 算法侧数据随报告返回
   assert.equal(report.chart.pillars.dayGZ, "戊寅");
   assert.equal(report.yun.daYun[1].ganZhi, "乙酉");
+  const minuteReport = await buildBaziReport(
+    { date: "1995-08-15", time: "14:59", sex: "female" },
+    { llm, sect: 2 }
+  );
+  assert.equal(minuteReport.yun.startSolar, "2003-07-24");
 });
 
 test("结构不完整：抛 ReportShapeError 并列出问题路径（不再用模板补字段）", async () => {
@@ -151,6 +178,21 @@ test("奇门报告：真盘 + LLM 文案，盘面字段由算法保证", async (
   assert.equal(report.pan.zhiShi.door, "开门");
   assert.equal(report.qimenDetail.length, 9);
   assert.equal(report.question, "换工作吗");
+
+  const now = new Date("2026-12-21T20:50:15Z");
+  const priorTZ = process.env.TZ;
+  try {
+    for (const tz of ["UTC", "America/Los_Angeles"]) {
+      process.env.TZ = tz;
+      const current = await buildQimenReport({}, { llm, now });
+      assert.equal(current.pan.date, "2026-12-22");
+      assert.equal(current.pan.time, "04:50:15");
+      assert.equal(current.pan.term.name, "冬至");
+    }
+  } finally {
+    if (priorTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = priorTZ;
+  }
 });
 
 test("七政四余报告：星盘与合盘评分来自真实星历", async () => {
@@ -164,11 +206,11 @@ test("七政四余报告：星盘与合盘评分来自真实星历", async () =>
       part2: { riskAlerts: "注意太阳–土星冲。", spiritualBlessings: "金木相接。" },
     },
     relationship: {
-      totalScore: 52,
-      relationshipAssessment: "综合 52/100。",
+      totalScore: 999,
+      relationshipAssessment: "有互补，也需要磨合。",
       dimensionScore: [
-        { score: 3, analysis: "水星相接。", dimension: "默契度" },
-        { score: 2, analysis: "木星–太阴冲。", dimension: "支持力" },
+        { score: 999, analysis: "水星相接。", dimension: "默契度" },
+        { analysis: "木星–太阴冲。", dimension: "支持力" },
         { score: 2, analysis: "土星冲日。", dimension: "长久性" },
         { score: 3, analysis: "金木六合。", dimension: "财富力" },
         { score: 3, analysis: "太阴–水星刑。", dimension: "沟通感" },
@@ -177,22 +219,86 @@ test("七政四余报告：星盘与合盘评分来自真实星历", async () =>
     },
     trendAnalysis: { summary: "木星入狮子。", keyPeriods: "木土换宫月。" },
   };
+  qizhengNarrative.relationship.dimensionScore.reverse();
   const llm = fakeLlm(qizhengNarrative);
   const report = await buildQizhengReport(
     { people: [{ name: "甲", date: "1995-08-15", time: "14:30" }, { name: "乙", date: "1993-11-02", time: "09:15" }] },
-    { llm }
+    { llm, now: new Date("2026-01-01T16:05:00Z") }
   );
 
   assert.equal(report.relationship.totalScore, 52);
+  assert.equal(report.relationship.totalScore, report.synastry.totalScore);
+  assert.deepEqual(
+    report.relationship.dimensionScore.map(({ dimension, score }) => [dimension, score]),
+    report.synastry.dimensionScore.map(({ dimension, score }) => [dimension, score])
+  );
+  assert.equal(report.relationship.dimensionScore[0].analysis, "水星相接。");
   assert.equal(report.charts.length, 2);
   assert.equal(report.charts[0].bodies.length, 11);
   assert.ok(report.synastry.aspectCount > 0);
   assert.ok(report.transits.木星);
+  assert.equal(report.transits.date, "2026-01-02");
+  assert.equal(report.transits.time, "00:05:00");
+  const beforeIngress = await buildQizhengReport(
+    { people: [{ date: "1995-08-15", time: "14:30" }, { date: "1993-11-02", time: "09:15" }] },
+    { llm, now: new Date("2024-05-25T22:30:19Z") }
+  );
+  assert.equal(beforeIngress.transits.木星, "金牛");
+  assert.equal(beforeIngress.transits.time, "06:30:19");
+  assert.equal(beforeIngress.transits.signBoundaries.木星.nearBoundary, false);
+  const close = await buildQizhengReport(
+    { people: [{ date: "1995-08-15", time: "14:30" }, { date: "1993-11-02", time: "09:15" }] },
+    { llm, now: new Date("2024-05-25T23:16:00Z") }
+  );
+  assert.equal(close.transits.木星, "金牛");
+  assert.equal(close.transits.signBoundaries.木星.nearBoundary, true);
+  assert.equal(close.transits.signBoundaries.木星.adjacent, "双子");
+  assert.match(llm.user, /木星在金牛宫（临双子界，归属可能变化）/);
+  assert.match(close.trendAnalysis.transitNote, /木星在金牛宫（临双子界，归属可能变化）/);
+  assert.equal(close.trendAnalysis.transitNote, llm.context.transitNote);
+  assert.equal(report.relationship.estimated, false);
+
+  const people = [{ date: "1995-08-15" }, { date: "1993-11-02", time: "09:15" }];
+  const estimated = await buildQizhengReport({ people }, { llm });
+  assert.equal(estimated.charts[0].input.time, "12:00");
+  assert.equal(estimated.relationship.estimated, true);
+  assert.deepEqual(estimated.relationship.assumedPeople, [1]);
+  assert.equal(estimated.synastry.estimated, true);
+  assert.match(estimated.relationship.summary, /第1方.*暂估/);
+  const explicit = await buildQizhengReport({ people: [{ ...people[0], time: "16:00" }, people[1]] }, { llm });
+  assert.equal(explicit.relationship.estimated, false);
+  assert.notEqual(estimated.relationship.totalScore, explicit.relationship.totalScore);
+});
+
+test("七政四余报告：缺失或无效的出生资料在调用模型前报错", async () => {
+  const llm = fakeLlm({});
+  const valid = { date: "1993-11-02", time: "09:15" };
+  await assert.rejects(() => buildQizhengReport({ people: [valid] }, { llm }), TypeError);
+  await assert.rejects(() => buildQizhengReport({ people: [{ date: "1995-02-30" }, valid] }, { llm }), RangeError);
+  await assert.rejects(() => buildQizhengReport({ people: [{ ...valid, tz: 20 }, valid] }, { llm }), RangeError);
+  assert.equal(llm.calls, 0);
 });
 
 test("LLM 客户端：无 key 时 enabled 为 false（报告层据此报错）", () => {
   const client = createOpenAiCompatClient({});
   assert.equal(client.enabled, false);
-  assert.equal(client.model, "deepseek-v4-flash");
+  assert.equal(client.model, "deepseek-flash");
   assert.equal(createOpenAiCompatClient({ apiKey: "x" }).enabled, true);
+});
+
+test("LLM 超时覆盖已收到响应头之后的成功与错误响应体", { timeout: 2000 }, async () => {
+  for (const status of [200, 503]) {
+    const client = createOpenAiCompatClient({
+      apiKey: "test",
+      timeoutMs: 20,
+      async fetchImpl(_url, { signal }) {
+        return new Response(new ReadableStream({
+          start(controller) {
+            signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+          },
+        }), { status });
+      },
+    });
+    await assert.rejects(() => client.json("system", "user"), { name: "AbortError" });
+  }
 });

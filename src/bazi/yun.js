@@ -1,6 +1,8 @@
 import { Solar } from "lunar-javascript";
 import { GAN, ZHI } from "../calendar/constants.js";
 import { hourZhiIndex } from "../calendar/ganzhi.js";
+import { assertDateStr, parseTime } from "../utils/validate.js";
+import { civilDateUtc, MILLIS_PER_DAY } from "../calendar/civil.js";
 import { jiaZiIndex, shiftGanZhi } from "./jiazi.js";
 import { naYin } from "./nayin.js";
 import { xunShou, xunKong, xunKongText } from "./xun.js";
@@ -21,8 +23,6 @@ import { diShi } from "./changsheng.js";
  * （后者把 3 日 = 1 年精算到分钟，避免时辰取整误差）。
  */
 
-const MS_DAY = 86400000;
-
 /** 归一化性别：male/female/男/女/1/0 */
 export function normalizeSex(sex) {
   const s = String(sex ?? "").trim().toLowerCase();
@@ -34,7 +34,7 @@ export function normalizeSex(sex) {
 const timeZhiIndexOf = (hour) => (hour === 23 ? 11 : hourZhiIndex(hour));
 
 const daysBetween = (aYmd, bYmd) =>
-  Math.round((Date.UTC(bYmd.y, bYmd.m - 1, bYmd.d) - Date.UTC(aYmd.y, aYmd.m - 1, aYmd.d)) / MS_DAY);
+  (civilDateUtc(bYmd.y, bYmd.m, bYmd.d) - civilDateUtc(aYmd.y, aYmd.m, aYmd.d)) / MILLIS_PER_DAY;
 
 /** 日历加法：先加年、再加月、最后加日（与常见历法库一致） */
 export function addYMD({ y, m, d }, addYears, addMonths, addDays) {
@@ -42,22 +42,23 @@ export function addYMD({ y, m, d }, addYears, addMonths, addDays) {
   let month = m - 1 + addMonths;
   year += Math.floor(month / 12);
   month = ((month % 12) + 12) % 12;
-  const dt = new Date(Date.UTC(year, month, d));
+  const dt = civilDateUtc(year, month + 1, d);
   dt.setUTCDate(dt.getUTCDate() + addDays);
   return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
 }
-
-const fmt = (o) => `${o.y}-${String(o.m).padStart(2, "0")}-${String(o.d).padStart(2, "0")}`;
-const ymdOf = (solar) => ({ y: solar.getYear(), m: solar.getMonth(), d: solar.getDay() });
 
 /**
  * 取某个出生时刻前后的"节"（十二节，非中气）——用于起运折算计时。
  * @returns {{prev:{name:string,date:string,y:number,m:number,d:number,hour:number}, next:{...}}}
  */
 export function adjacentJie(dateStr, timeStr) {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const [h, mi] = (timeStr || "12:00").split(":").map(Number);
-  const lunar = Solar.fromYmdHms(y, m, d, h, mi, 0).getLunar();
+  const date = assertDateStr(dateStr);
+  const { hour, minute } = parseTime(timeStr);
+  return adjacentJieAt(date, hour, minute);
+}
+
+function adjacentJieAt({ year, month, day }, hour, minute) {
+  const lunar = Solar.fromYmdHms(year, month, day, hour, minute, 0).getLunar();
   const wrap = (jie) => {
     const s = jie.getSolar();
     return { name: jie.getName(), date: s.toYmd(), y: s.getYear(), m: s.getMonth(), d: s.getDay(), hour: s.getHour(), minute: s.getMinute() };
@@ -67,31 +68,36 @@ export function adjacentJie(dateStr, timeStr) {
 
 /**
  * 起运：算出起运的"年 / 月 / 日"以及交运公历日期。
- * @returns {{forward:boolean, year:number, month:number, day:number, startSolar:string, sect:number}}
+ * @returns {{forward:boolean, year:number, month:number, day:number, hour:number, startSolar:string, sect:number}}
  */
 export function qiYun(dateStr, timeStr, forward, sect = 1) {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const [h, mi] = (timeStr || "12:00").split(":").map(Number);
-  const birth = { y, m, d };
-  const { prev, next } = adjacentJie(dateStr, timeStr);
+  if (typeof forward !== "boolean") throw new TypeError("起运顺逆须为布尔值");
+  if (sect !== 1 && sect !== 2) throw new RangeError("起运折算法应为 1 或 2");
+  const date = assertDateStr(dateStr);
+  const { year: y, month: m, day: d } = date;
+  const { hour: h, minute: mi } = parseTime(timeStr);
+  const birth = { y, m, d, hour: h, minute: mi };
+  const { prev, next } = adjacentJieAt(date, h, mi);
 
-  const start = forward ? { y, m, d, hour: h } : prev;
-  const end = forward ? next : { y, m, d, hour: h };
+  const start = forward ? birth : prev;
+  const end = forward ? next : birth;
 
   let year;
   let month;
   let day;
+  let hour = 0;
 
   if (sect === 2) {
     // 精确到分钟：3 日 = 1 年 → 4320 分钟 = 1 年
-    const startMs = Date.UTC(start.y, start.m - 1, start.d, start.hour ?? 0, start.minute ?? 0);
-    const endMs = Date.UTC(end.y, end.m - 1, end.d, end.hour ?? 0, end.minute ?? 0);
+    const startMs = civilDateUtc(start.y, start.m, start.d, start.hour, start.minute);
+    const endMs = civilDateUtc(end.y, end.m, end.d, end.hour, end.minute);
     let minutes = Math.round((endMs - startMs) / 60000);
     year = Math.floor(minutes / 4320);
     minutes -= year * 4320;
     month = Math.floor(minutes / 360);
     minutes -= month * 360;
     day = Math.floor(minutes / 12);
+    hour = (minutes % 12) * 2;
   } else {
     // 经典折算：日数 × 4 月 + 时辰数 × 10 日
     const endZhi = timeZhiIndexOf(end.hour ?? 12);
@@ -109,8 +115,9 @@ export function qiYun(dateStr, timeStr, forward, sect = 1) {
     month -= year * 12;
   }
 
-  const startSolar = addYMD(birth, year, month, day);
-  return { forward, year, month, day, startSolar: fmt(startSolar), sect };
+  const startSolar = Solar.fromYmdHms(y, m, d, h, mi, 0)
+    .nextYear(year).nextMonth(month).next(day).nextHour(hour).toYmd();
+  return { forward, year, month, day, hour, startSolar, sect };
 }
 
 /**
@@ -127,9 +134,11 @@ export function qiYun(dateStr, timeStr, forward, sect = 1) {
 export function baziYun(chart, opts = {}) {
   const sex = normalizeSex(opts.sex ?? chart.input.sex);
   if (!sex) throw new TypeError("大运需要性别：请传入 sex: 'male' | 'female'");
-  const sect = opts.sect === 2 ? 2 : 1;
+  const { sect = 1 } = opts;
   const daYunCount = opts.daYunCount ?? 10;
   const liuNianPerDaYun = opts.liuNianPerDaYun ?? 10;
+  if (!Number.isSafeInteger(daYunCount) || daYunCount < 0) throw new RangeError("大运步数须为非负整数");
+  if (!Number.isSafeInteger(liuNianPerDaYun) || liuNianPerDaYun < 0) throw new RangeError("每步流年数须为非负整数");
 
   const yearGan = chart.pillars.yearGZ[0];
   const yangYear = GAN.indexOf(yearGan) % 2 === 0;
@@ -138,7 +147,9 @@ export function baziYun(chart, opts = {}) {
 
   const start = qiYun(chart.input.date, chart.input.time, forward, sect);
   const birthYear = Number(chart.input.date.slice(0, 4));
-  const startYear = Number(start.startSolar.slice(0, 4));
+  const [startYear, startMonth, startDay] = start.startSolar.split("-").map(Number);
+  if (startYear + 10 * daYunCount > 9999) throw new RangeError("大运日期超出四位公历年份范围");
+  const solarStart = Solar.fromYmd(startYear, startMonth, startDay);
   const dayGan = chart.dayMaster.gan;
 
   const daYun = [];
@@ -148,7 +159,7 @@ export function baziYun(chart, opts = {}) {
     const sYear = isPre ? birthYear : startYear + (i - 1) * 10;
     const eYear = isPre ? startYear - 1 : sYear + 9;
     const liuNian = [];
-    for (let k = 0; k < liuNianPerDaYun; k++) {
+    for (let k = 0; k < liuNianPerDaYun && sYear + k <= eYear; k++) {
       const yy = sYear + k;
       if (opts.untilYear && yy > opts.untilYear) break;
       liuNian.push({
@@ -167,6 +178,8 @@ export function baziYun(chart, opts = {}) {
       diShi: ganZhi ? diShi(dayGan, ganZhi[1]) : "",
       startYear: sYear,
       endYear: eYear,
+      startDate: isPre ? chart.input.date : solarStart.nextYear((i - 1) * 10).toYmd(),
+      endDate: solarStart.nextYear(i * 10).next(-1).toYmd(),
       startAge: sYear - birthYear + 1,
       endAge: eYear - birthYear + 1,
       liuNian,
@@ -179,7 +192,7 @@ export function baziYun(chart, opts = {}) {
     sect,
     qiYun: start,
     startSolar: start.startSolar,
-    startAgeText: `${start.year}年${start.month}个月${start.day}天`,
+    startAgeText: `${start.year}年${start.month}个月${start.day}天${start.hour ? `${start.hour}小时` : ""}`,
     daYun,
   };
 }
@@ -195,6 +208,18 @@ function jiaZiIndexOfYear(year) {
 /** 取指定公历年所在的大运（用于报告"当前大运"） */
 export function daYunOfYear(yun, year) {
   return yun.daYun.find((d) => year >= d.startYear && year <= d.endYear) || null;
+}
+
+/** 按公历日查运，交运当日归入新运。 */
+export function daYunOfDate(yun, date) {
+  const { year } = assertDateStr(date);
+  const [y, m, d] = yun.startSolar.split("-").map(Number);
+  const start = Solar.fromYmd(y, m, d);
+  return yun.daYun.find((item) => {
+    const from = item.startDate ?? (item.index === 0 ? `${item.startYear}-01-01` : start.nextYear((item.index - 1) * 10).toYmd());
+    const to = item.endDate ?? start.nextYear(item.index * 10).next(-1).toYmd();
+    return year >= item.startYear && date >= from && date <= to;
+  }) || null;
 }
 
 export { jiaZiIndex };

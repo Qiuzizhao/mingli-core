@@ -1,6 +1,6 @@
 {
   "name": "mingli-core",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "命理核心算法库：确定性历法/干支/四柱排盘 + 真实奇门起局与天文星历 + schema 校验的 LLM 报告生成",
@@ -19,32 +19,41 @@
   },
   "main": "./src/index.js",
   "types": "./types/index.d.ts",
+  "imports": {
+    "#astronomy": {
+      "node": "./src/qizheng/astro/astronomy-node.js",
+      "default": "astronomy-engine"
+    }
+  },
   "exports": {
     ".": {
       "types": "./types/index.d.ts",
       "default": "./src/index.js"
     },
     "./calendar": {
-      "types": "./types/index.d.ts",
+      "types": "./types/calendar.d.ts",
       "default": "./src/calendar/index.js"
     },
     "./bazi": {
-      "types": "./types/index.d.ts",
+      "types": "./types/bazi.d.ts",
       "default": "./src/bazi/index.js"
     },
     "./qimen": {
-      "types": "./types/index.d.ts",
+      "types": "./types/qimen.d.ts",
       "default": "./src/qimen/index.js"
     },
     "./qizheng": {
-      "types": "./types/index.d.ts",
+      "types": "./types/qizheng.d.ts",
       "default": "./src/qizheng/index.js"
     },
     "./report": {
-      "types": "./types/index.d.ts",
+      "types": "./types/report.d.ts",
       "default": "./src/report/index.js"
     },
-    "./data/lookups": "./src/data/lookups.js",
+    "./data/lookups": {
+      "types": "./types/lookups.d.ts",
+      "default": "./src/data/lookups.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -54,16 +63,18 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node tools/run-tests.mjs",
     "verify:types": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext test/types/usage.ts",
     "build:lookups": "node tools/build-lookups.mjs",
     "verify:calendar": "node tools/parity-check.mjs 1900 2100",
     "verify:bazi": "node tools/parity-bazi.mjs 11 1900 2100",
-    "verify:qimen": "node tools/parity-qimen.mjs 1900 2100 7",
+    "verify:qimen": "node tools/parity-qimen.mjs 1900 2100 7 && node tools/parity-qimen.mjs 1900 2100 7 置闰",
     "verify:astro": "node tools/verify-astro.mjs 1900 2100",
-    "verify": "npm run verify:types && npm run verify:bazi && npm run verify:qimen && npm run verify:astro"
+    "verify:horizons": "node tools/verify-horizons.mjs",
+    "verify": "npm run verify:types && npm run verify:bazi && npm run verify:qimen && npm run verify:astro && npm run verify:horizons"
   },
   "dependencies": {
+    "astronomy-engine": "2.1.19",
     "lunar-javascript": "^1.7.3"
   },
   "devDependencies": {

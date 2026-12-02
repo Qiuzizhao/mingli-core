@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   baziChart,
+  baziPillarsExact,
   baziYun,
   naYin,
   xunShou,
@@ -11,9 +12,41 @@ import {
   jiaZiIndex,
   shiftGanZhi,
   qiYun,
+  adjacentJie,
   daYunOfYear,
+  daYunOfDate,
   normalizeSex,
 } from "../src/index.js";
+
+test("相邻节气按同一套公历日期和时分规则校验", () => {
+  assert.throws(() => adjacentJie("2026-02-30", "12:00"), RangeError);
+  assert.throws(() => adjacentJie("2026-02-28", "12:60"), RangeError);
+  assert.throws(() => adjacentJie("2026-02-28", "12:00:01"), TypeError);
+  assert.deepEqual(adjacentJie("2026-02-28"), adjacentJie("2026-02-28", "12:00"));
+});
+
+test("大运和流年步数拒绝无效数字及超出支持范围的日期", () => {
+  const chart = baziChart({ date: "1995-08-15", sex: "female" });
+  for (const count of [-1, NaN, 1.5, Infinity]) {
+    assert.throws(() => baziYun(chart, { daYunCount: count }), RangeError);
+    assert.throws(() => baziYun(chart, { liuNianPerDaYun: count }), RangeError);
+  }
+  assert.throws(() => baziYun(chart, { daYunCount: 1000 }), RangeError);
+  assert.equal(baziYun(chart, { daYunCount: 0 }).daYun.length, 1);
+  assert.throws(() => qiYun("1995-08-15", "12:00", true, 3), RangeError);
+  assert.throws(() => qiYun("1995-08-15", "12:00", "false"), TypeError);
+  assert.throws(() => baziChart({ date: "1995-08-15" }, { termBoundary: "typo" }), RangeError);
+  assert.throws(() => baziChart({ date: "1995-08-15" }, { lateZiHour: "typo" }), RangeError);
+});
+
+test("八字校验分项分钟，避免无效时间流入四柱及大运", () => {
+  const date = "1995-08-15";
+  for (const minute of [-1, 60, 99, 1.5, NaN]) {
+    assert.throws(() => baziChart({ date, hour: 12, minute }), RangeError);
+    assert.throws(() => baziPillarsExact(date, 12, minute), RangeError);
+  }
+  assert.equal(baziChart({ date, hour: 12, minute: 59 }).input.time, "12:59");
+});
 
 test("六十甲子与纳音", () => {
   assert.equal(jiaZiIndex("甲子"), 0);
@@ -87,12 +120,34 @@ test("流年与大运定位", () => {
   assert.equal(liuNian2026.age, 32); // 虚岁
 });
 
+test("流年止于各运的末年，按日期以交运日为界", () => {
+  const chart = baziChart({ date: "1995-08-15", time: "14:30", sex: "female" });
+  const yun = baziYun(chart, { liuNianPerDaYun: 20 });
+  assert.deepEqual(yun.daYun[0].liuNian.map((x) => x.year), [1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002]);
+  assert.equal(yun.daYun[1].liuNian.at(-1).year, 2012);
+  assert.equal(daYunOfDate(yun, "1995-08-14"), null);
+  assert.equal(daYunOfDate(yun, "2003-07-24").index, 0);
+  assert.equal(daYunOfDate(yun, "2003-07-25").ganZhi, "乙酉");
+  assert.equal(daYunOfDate(yun, "2013-07-24").ganZhi, "乙酉");
+  assert.equal(daYunOfDate(yun, "2013-07-25").ganZhi, "丙戌");
+
+  const sameYear = baziYun(baziChart({ date: "2026-02-04", time: "04:02", sex: "male" }));
+  assert.deepEqual(sameYear.daYun[0].liuNian, []);
+});
+
 test("起运折算：sect2 精确到分钟", () => {
   const s1 = qiYun("1995-08-15", "14:30", true, 1);
-  const s2 = qiYun("1995-08-15", "14:30", true, 2);
   assert.equal(s1.year, 7);
   assert.equal(s1.month, 11);
-  assert.equal(s2.year >= 7 && s2.year <= 8, true);
+  assert.equal(qiYun("1995-08-15", "14:00", true, 2).startSolar, "2003-07-29");
+  assert.deepEqual(qiYun("1995-08-15", "14:59", true, 2), {
+    forward: true, year: 7, month: 11, day: 9, hour: 2, startSolar: "2003-07-24", sect: 2,
+  });
+  assert.deepEqual(qiYun("1995-08-15", "14:59", false, 2), {
+    forward: false, year: 2, month: 5, day: 5, hour: 16, startSolar: "1998-01-21", sect: 2,
+  });
+  // 逆行折算的 18 小时会跨到次日。
+  assert.equal(qiYun("1995-08-15", "14:00", false, 2).startSolar, "1998-01-16");
 });
 
 test("晚子时口径：next（默认，主流）与 same（旧口径）", () => {

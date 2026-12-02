@@ -1,8 +1,9 @@
-import { DEG, centuries, deltaT, norm360 } from "./julian.js";
+import { Body } from "#astronomy";
+import { DEG, norm360 } from "./julian.js";
+import { geocentricOfDate, timeFromTT, ttFromUt1 } from "./precision.js";
 
 /**
- * 太阳视黄经（Meeus 第 25 章低精度算法，误差约 0.01°）。
- * 用途：节气校验、日曜入宫入宿、行星地心位置的地球基准。
+ * 太阳视黄经使用 Astronomy Engine。太阳几何黄经及简化章动仍供独立调用。
  */
 
 /** 太阳几何黄经、平近点角、中心差、真黄经、日地距离（AU） */
@@ -32,14 +33,10 @@ export function nutationInLongitude(t) {
 
 /** 太阳视黄经（度，含光行差与章动），输入力学时 */
 export function sunApparentLongitude(jdTT) {
-  const t = centuries(jdTT);
-  const { trueLong } = sunGeometric(t);
-  const omega = 125.04 - 1934.136 * t;
-  return norm360(trueLong - 0.00569 - 0.00478 * Math.sin(omega * DEG));
+  return geocentricOfDate(Body.Sun, timeFromTT(jdTT)).longitude;
 }
 
 /** 太阳视黄经（输入儒略日 UT，内部自动改算力学时） */
 export function sunLongitude(jdUT) {
-  const year = 2000 + (jdUT - 2451545.0) / 365.25;
-  return sunApparentLongitude(jdUT + deltaT(year) / 86400);
+  return sunApparentLongitude(ttFromUt1(jdUT));
 }

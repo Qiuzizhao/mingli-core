@@ -7,6 +7,8 @@
  * 条目统计: gan=10, zhi=12, animals=12, wuxingOfGan=10, shengWo=5, jianChu=12, shaDir5=5, colorMain=5, colorSupport=5, aura=120, yiJiPool=120, meta=3
  */
 
+import { freezeLookupTree } from "./freeze.js";
+
 const lookups = {
   "gan": [
     "甲",
@@ -2785,4 +2787,4 @@ const lookups = {
   }
 };
 
-export default lookups;
+export default freezeLookupTree(lookups);

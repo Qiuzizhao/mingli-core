@@ -1,7 +1,7 @@
 import { Solar } from "lunar-javascript";
 import { GAN, ZHI, ANIMALS, JIAN_CHU, SHA_DIR5, WEEKDAYS } from "./constants.js";
 import { gzYear, gzMonth } from "./ganzhi.js";
-import { getLookups } from "../data/index.js";
+import { activeLookups } from "../data/store.js";
 import { pickSeeded, fnv1a } from "../utils/random.js";
 import { assertDateStr } from "../utils/validate.js";
 
@@ -22,7 +22,7 @@ import { assertDateStr } from "../utils/validate.js";
  */
 export function getDailyCheckin(dateStr) {
   const { year: y, month: m, day: d } = assertDateStr(dateStr);
-  const lookups = getLookups();
+  const lookups = activeLookups();
 
   const solar = Solar.fromYmd(y, m, d);
   const lunar = solar.getLunar();
@@ -58,8 +58,8 @@ export function getDailyCheckin(dateStr) {
     luckyColor: {
       base: "日干",
       wuxing: wuXing,
-      mainColors: main,
-      supportColors: support,
+      mainColors: main.slice(),
+      supportColors: support.slice(),
       reason: `${lookups.shengWo[wuXing]}生${wuXing}`,
       text: `${main.join("、")}，可搭配${support.join("、")}`,
     },
@@ -72,7 +72,7 @@ export function getDailyCheckin(dateStr) {
 /**
  * 用基准数据校验本地结果。
  *
- * 宜忌只校验"是否落在同一语料池内"（池内子集与顺序不参与比较），
+ * 宜忌校验条目数量、唯一性和语料池成员资格（池内子集与顺序不参与比较），
  * 其余字段做严格相等比较。
  *
  * @param {string} dateStr
@@ -80,12 +80,22 @@ export function getDailyCheckin(dateStr) {
  */
 export function verifyDaily(dateStr, expected) {
   const mine = getDailyCheckin(dateStr);
-  const lookups = getLookups();
-  const jianChu = expected.jianChu || mine.jianChu;
+  const lookups = activeLookups();
+  const jianChu = mine.jianChu;
   const dayGan = mine.ganzhi.split(" ")[2][0];
   const pool = lookups.yiJiPool[`${jianChu}|${dayGan}`] || { yi: [], ji: [] };
   const poolYi = new Set(pool.yi);
   const poolJi = new Set(pool.ji);
+  const inPool = (items, actual, valid) =>
+    Array.isArray(items) && items.length === actual.length && new Set(items).size === items.length &&
+    items.every((item) => valid.has(item)) && actual.every((item) => valid.has(item));
+  const color = expected.luckyColor;
+  const colorEntries = Object.entries(mine.luckyColor);
+  const sameColor = color && Object.keys(color).length === colorEntries.length && colorEntries.every(([key, value]) => {
+    const other = color[key];
+    if (!Array.isArray(value)) return value === other;
+    return Array.isArray(other) && value.length === other.length && value.every((item, index) => item === other[index]);
+  });
 
   const checks = {
     solarDate: mine.solarDate === expected.solarDate,
@@ -93,14 +103,10 @@ export function verifyDaily(dateStr, expected) {
     ganzhi: mine.ganzhi === expected.ganzhi,
     chongSha: mine.chongSha === expected.chongSha,
     jianChu: mine.jianChu === expected.jianChu,
-    luckyColor: JSON.stringify(mine.luckyColor) === JSON.stringify(expected.luckyColor),
+    luckyColor: Boolean(sameColor),
     aura: mine.aura === expected.aura,
-    yiInPool:
-      (mine.yi || []).every((x) => poolYi.has(x)) &&
-      (expected.yi || []).every((x) => poolYi.has(x)),
-    jiInPool:
-      (mine.ji || []).every((x) => poolJi.has(x)) &&
-      (expected.ji || []).every((x) => poolJi.has(x)),
+    yiInPool: inPool(expected.yi, mine.yi, poolYi),
+    jiInPool: inPool(expected.ji, mine.ji, poolJi),
   };
   checks.all = Object.values(checks).every(Boolean);
   return checks;

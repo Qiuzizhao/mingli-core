@@ -11,10 +11,7 @@ import { Solar } from "lunar-javascript";
 import {
   baziChart,
   baziYun,
-  naYin,
-  xunKongText,
-  diShi,
-  gongWei,
+  qiYun,
 } from "../src/index.js";
 
 const STEP = Number(process.argv[2]) || 11; // 采样步长（天）
@@ -80,10 +77,16 @@ while (cursor <= end) {
     for (const [gender, lunarGender] of [["male", 1], ["female", 0]]) {
       const yun = baziYun(chart, { sex: gender, daYunCount: 8, liuNianPerDaYun: 10 });
       const ly = ec.getYun(lunarGender);
-      eq(`qiyun ${date} ${time} ${gender}`, [yun.qiYun.year, yun.qiYun.month, yun.qiYun.day], [
-        ly.getStartYear(), ly.getStartMonth(), ly.getStartDay(),
-      ]);
+      for (const sect of [1, 2]) {
+        const actual = sect === 1 ? yun.qiYun : qiYun(date, time, yun.forward, sect);
+        const reference = sect === 1 ? ly : ec.getYun(lunarGender, sect);
+        eq(`qiyun ${date} ${time} ${gender} sect${sect}`,
+          [actual.year, actual.month, actual.day, actual.hour, actual.startSolar],
+          [reference.getStartYear(), reference.getStartMonth(), reference.getStartDay(), reference.getStartHour(), reference.getStartSolar().toYmd()]);
+      }
       const lDaYun = ly.getDaYun(9);
+      eq(`pre-yun ${date} ${time} ${gender}`, yun.daYun[0].liuNian.map((x) => x.year),
+        lDaYun[0].getLiuNian(10).slice(0, 10).map((x) => x.getYear()));
       eq(`dayun ${date} ${time} ${gender}`,
         yun.daYun.map((x) => [x.ganZhi, x.startYear, x.endYear, x.startAge, x.endAge]),
         lDaYun.map((x) => [x.getGanZhi(), x.getStartYear(), x.getEndYear(), x.getStartAge(), x.getEndAge()]));

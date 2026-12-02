@@ -32,6 +32,11 @@ export const JIE_TO_ZHI: Record<string, Zhi>;
 export const CANG_GAN: Record<string, Gan[]>;
 export const SHA_DIR5: string[];
 export const WEEKDAYS: string[];
+export const PINYIN_JIE: Record<string, string>;
+export const TEN_GOD_TABLE: Record<"same" | "shengWo" | "ke" | "sheng" | "beiKe", [TenGod, TenGod]>;
+export function termIndex(name: string): number;
+export function xunIndex(hourGZ: GanZhi): number;
+export function sunLongitudeFromGeo(jdTT: number): number;
 export const WUXING_ORDER: WuXing[];
 export const SOLAR_TERMS: string[];
 
@@ -244,6 +249,9 @@ export interface DaYunItem {
   diShi: string;
   startYear: number;
   endYear: number;
+  /** 公历交运日区间（含首尾），旧数据可通过 daYunOfDate 回算。 */
+  startDate?: string;
+  endDate?: string;
   startAge: number;
   endAge: number;
   liuNian: Array<{ year: number; age: number; ganZhi: GanZhi }>;
@@ -253,7 +261,7 @@ export interface BaziYun {
   sex: "male" | "female";
   forward: boolean;
   sect: 1 | 2;
-  qiYun: { forward: boolean; year: number; month: number; day: number; startSolar: string; sect: number };
+  qiYun: { forward: boolean; year: number; month: number; day: number; hour?: number; startSolar: string; sect: number };
   startSolar: string;
   startAgeText: string;
   daYun: DaYunItem[];
@@ -286,7 +294,7 @@ export function qiYun(
   timeStr: string,
   forward: boolean,
   sect?: 1 | 2
-): { forward: boolean; year: number; month: number; day: number; startSolar: string; sect: number };
+): { forward: boolean; year: number; month: number; day: number; hour: number; startSolar: string; sect: number };
 export function addYMD(
   ymd: { y: number; m: number; d: number },
   addYears: number,
@@ -295,6 +303,8 @@ export function addYMD(
 ): { y: number; m: number; d: number };
 export function baziYun(chart: BaziChart, opts?: YunOptions): BaziYun;
 export function daYunOfYear(yun: BaziYun, year: number): DaYunItem | null;
+/** 按公历日查询，交运当日进入新运。 */
+export function daYunOfDate(yun: BaziYun, date: string): DaYunItem | null;
 
 // ================================================================ 奇门遁甲
 
@@ -312,6 +322,7 @@ export function fuTou(dateStr: string): {
 };
 export interface QimenJu {
   date: string;
+  judgeDate: string;
   time: string;
   term: { name: string; date: string; time: string; index: number };
   usedTerm: string;
@@ -329,7 +340,7 @@ export interface QimenJu {
 export function dingJu(
   dateStr: string,
   timeStr?: string,
-  opts?: { method?: "拆补" | "置闰"; ju?: number; dun?: "阳遁" | "阴遁" }
+  opts?: { method?: "拆补" | "置闰"; ju?: number; dun?: "阳遁" | "阴遁"; lateZiHour?: LateZiHour }
 ): QimenJu;
 
 export const NUM_PALACE: Record<number, string>;
@@ -351,10 +362,12 @@ export interface QimenCellState {
   gong: string;
   star: string;
   starJi: string;
+  guestStar: "天禽" | "";
   door: string;
   shen: string;
   earthGan: Gan;
-  skyGan: Gan;
+  skyGan: Gan | "";
+  guestSkyGan: Gan | "";
   kong: boolean;
   menPo: boolean;
   menZhi: boolean;
@@ -386,8 +399,8 @@ export interface QimenPan {
   relation: QimenJu["relation"];
   chaoshenDays: number;
   leap: boolean;
-  zhiFu: { star: string; palace: string; num: number; seat: number; seatPalace: string };
-  zhiShi: { door: string; palace: string; num: number };
+  zhiFu: { star: string; palace: string; num: number; seat: number; seatPalace: string; landingNum: number; landingPalace: string };
+  zhiShi: { door: string; palace: string; num: number; landingNum: number; landingPalace: string };
   hourGanPalace: { num: number; palace: string };
   kong: { zhi: Zhi[]; palaces: string[] };
   yiMa: { zhi: Zhi; num: number; palace: string };
@@ -492,6 +505,14 @@ export interface Mansion {
   name: string;
   star: string;
   longitude: number;
+  hr?: number;
+}
+export interface QizhengBoundary {
+  nearBoundary: boolean;
+  distance: number;
+  tolerance: number;
+  longitude: number;
+  adjacent: string;
 }
 export const MANSIONS_J2000: Mansion[];
 export function setMansionTable(table: Mansion[]): Mansion[];
@@ -500,29 +521,105 @@ export function resetMansionTable(): Mansion[];
 export function mansionBoundaries(t: number): Array<{ name: string; star: string; index: number; start: number }>;
 export function mansionOf(
   longitude: number,
-  t: number
-): { name: string; star: string; start: number; degree: number; span: number; phase: "已入" | "不及" };
+  t: number,
+  tolerance?: number
+): { name: string; star: string; start: number; degree: number; span: number; phase: "已入" | "不及"; boundary?: QizhengBoundary };
 export const TWELVE_SIGNS: Array<{ name: string; en: string; start: number }>;
 export const TWELVE_CI: string[];
-export function signOf(longitude: number): {
+export function signOf(longitude: number, tolerance?: number): {
   index: number;
   name: string;
   en: string;
   ci: string;
   degree: number;
+  boundary?: QizhengBoundary;
 };
+
+export type QizhengLord = "太阳" | "太阴" | "水星" | "金星" | "火星" | "木星" | "土星";
+export type QizhengHouseName =
+  | "命宫" | "财帛" | "兄弟" | "田宅" | "男女" | "奴仆"
+  | "妻妾" | "疾厄" | "迁移" | "官禄" | "福德" | "相貌";
+
+export interface QizhengPalace {
+  house: QizhengHouseName;
+  branch: Zhi;
+  palaceLord: QizhengLord;
+}
+
+export interface QizhengPosition extends QizhengPalace {
+  position: number;
+  palaceDegree: number;
+  mansion: string;
+  mansionDegree: number;
+  mansionLord: QizhengLord | null;
+  /** Date-based tropical charts include the ephemeris boundary flags. */
+  signBoundary?: QizhengBoundary;
+  mansionBoundary?: QizhengBoundary;
+}
+
+export interface QizhengMajorLimit extends QizhengPalace {
+  startAge: number;
+  endAgeExclusive: number;
+  years: number;
+  startPosition: number;
+  endPosition: number;
+  travel: number;
+}
+
+export interface QizhengChildLimit extends QizhengPalace {
+  age: number;
+}
+
+export interface QizhengNatal {
+  /** tropical 为春分点起 360°；shoushi 为角初起 365.2575 古度。 */
+  coordinateSystem: "tropical" | "shoushi";
+  circle: number;
+  birthHourBranch: Zhi;
+  ming: QizhengPosition;
+  shen: QizhengPosition;
+  /** 授时不等宽宫中，同位转移超出命宫边界时取宫首。 */
+  mingClipped: boolean;
+  houses: Array<QizhengPalace & { start: number; span: number }>;
+  limits: {
+    ageBasis: "出生记一岁";
+    exitChildAge: number;
+    child: QizhengChildLimit[];
+    major: QizhengMajorLimit[];
+  };
+  mansionStarts: Array<{ name: string; start: number }>;
+}
+
+export function qizhengNatal(input: {
+  sunLongitude: number; moonLongitude: number; hour: number; t?: number;
+}): QizhengNatal;
+export function qizhengNatalFromShoushi(input: {
+  sun: { mansion: string; degree: number };
+  moon: { mansion: string; degree: number };
+  hour: number;
+}): QizhengNatal;
+export function qizhengLimitAtAge(natal: QizhengNatal, age: number): {
+  age: number; major: QizhengMajorLimit; child: QizhengChildLimit | null; position: QizhengPosition;
+} | null;
+export function qizhengMinorLimit(natal: QizhengNatal, birthYearBranch: Zhi, yearBranch: Zhi):
+  QizhengPalace & { start: number; span: number };
 
 export interface QizhengBody {
   body: string;
   isRemainder: boolean;
   longitude: number;
+  longitudeTolerance: number | null;
   latitude: number;
   sign: string;
   signCi: string;
   signDegree: number;
+  signBoundary: QizhengBoundary;
+  palaceBranch: Zhi;
+  palaceLord: QizhengLord;
   mansion: string;
   mansionDegree: number;
+  mansionBoundary: QizhengBoundary;
   mansionStar: string;
+  mansionLord: QizhengLord | null;
   retrograde: boolean;
   dignity: string;
   ra: number;
@@ -532,12 +629,15 @@ export interface QizhengBody {
 }
 
 export interface QizhengChart {
-  input: { date: string; time: string; tz: number };
+  input: { date: string; time: string; tz: number; timeAssumed: boolean };
   julianDayUT: number;
+  julianDayTT: number;
+  ttOffsetSeconds: number;
   deltaTSeconds: number;
   obliquity: number;
   bodies: QizhengBody[];
   byName: Record<string, QizhengBody>;
+  natal: QizhengNatal;
   日曜: QizhengBody;
   月曜: QizhengBody;
   elongation: number;
@@ -565,6 +665,10 @@ export interface Aspect {
 export function aspectsBetween(a: QizhengChart, b: QizhengChart): Aspect[];
 export interface Synastry {
   totalScore: number;
+  /** 有一方或双方缺省出生时刻时，分数按午时暂估。 */
+  estimated: boolean;
+  /** 出生时刻缺省的方次（从 1 开始）。 */
+  assumedPeople: Array<1 | 2>;
   dimensionScore: Array<{ dimension: string; score: number; basis: string; analysis: string }>;
   aspects: Aspect[];
   keyAspects: Aspect[];
@@ -575,11 +679,32 @@ export function synastry(a: QizhengChart, b: QizhengChart): Synastry;
 
 // ================================================================ LLM 与报告
 
+export interface BaziCurrentLuck {
+  date: string;
+  time: string;
+  liuNian: { year: number; ganZhi: GanZhi };
+  daYun: Pick<DaYunItem, "index" | "ganZhi" | "startDate" | "endDate"> | null;
+}
+
+export interface QizhengTransits {
+  木星: string;
+  土星: string;
+  date: string;
+  time: string;
+  signBoundaries: Record<"木星" | "土星", QizhengBoundary>;
+}
+
+export type ReportContext =
+  | { kind: "bazi"; chart: BaziChart; yun: BaziYun | null; currentLuck: BaziCurrentLuck }
+  | { kind: "qimen"; question: string; pan: QimenPan }
+  | { kind: "qizheng"; people: Array<Partial<BaziInput> & { tz?: number }>; charts: [QizhengChart, QizhengChart];
+      synastry: Synastry; transits: QizhengTransits | null; transitNote: string | null };
+
 export interface LlmClient {
   enabled: boolean;
   model?: string;
   kind?: string;
-  json(system: string, user: string): Promise<unknown>;
+  json(system: string, user: string, context?: ReportContext): Promise<unknown>;
 }
 
 export interface OpenAiCompatConfig {
@@ -601,6 +726,8 @@ export function resolveLlmClient(explicit?: LlmClient): LlmClient;
 
 export interface ReportOptions {
   llm?: LlmClient;
+  /** 北京时间口径的报告参考时刻，用于八字运段和流年、奇门默认起局、七政流曜。 */
+  now?: Date;
 }
 
 /** 报告层错误基类 */
@@ -626,6 +753,7 @@ export interface BaziReport {
   luckCycles: { overview: string; recent: string };
   chart: BaziChart;
   yun: BaziYun | null;
+  currentLuck: BaziCurrentLuck;
 }
 
 export interface QimenReport {
@@ -656,21 +784,23 @@ export interface QizhengReport {
   };
   relationship: {
     totalScore: number;
+    estimated: Synastry["estimated"];
+    assumedPeople: Synastry["assumedPeople"];
     relationshipAssessment: string;
     dimensionScore: Array<{ score: number; analysis: string; dimension: string }>;
     summary: string;
   };
-  trendAnalysis: { summary: string; keyPeriods: string };
-  charts: Array<QizhengChart | null>;
-  synastry: Synastry | null;
-  transits: { 木星: string; 土星: string; date: string } | null;
+  trendAnalysis: { summary: string; keyPeriods: string; transitNote: string | null };
+  charts: [QizhengChart, QizhengChart];
+  synastry: Synastry;
+  transits: QizhengTransits | null;
 }
 
 /** 是否已配置可用的 LLM 客户端；未配置时 build*Report 会抛 LlmNotConfiguredError（无模板兜底） */
 export function llmEnabled(opts?: ReportOptions): boolean;
 export function buildBaziReport(
   input?: BaziInput,
-  opts?: ReportOptions & BaziChartOptions & { chart?: BaziChart; yun?: BaziYun; sex?: string }
+  opts?: ReportOptions & BaziChartOptions & { chart?: BaziChart; yun?: BaziYun; sex?: string; sect?: 1 | 2 }
 ): Promise<BaziReport>;
 export function buildQimenReport(
   input?: {
@@ -695,6 +825,7 @@ export function baziPrompts(ctx: {
   chart: BaziChart;
   input: BaziChart["input"];
   yun?: BaziYun | null;
+  currentLuck?: BaziCurrentLuck | null;
 }): { system: string; user: string };
 export function qimenPrompts(ctx: { question: string; pan: QimenPan }): { system: string; user: string };
 export function qizhengPrompts(ctx: {
@@ -702,7 +833,8 @@ export function qizhengPrompts(ctx: {
   relationship: string;
   charts?: Array<QizhengChart | null>;
   synastry?: Synastry | null;
-  transits?: QizhengReport["transits"];
+  transits?: (Pick<QizhengTransits, "木星" | "土星" | "date"> &
+    Partial<Pick<QizhengTransits, "time" | "signBoundaries">>) | null;
 }): { system: string; user: string };
 
 // ---------------------------------------------------------------- 输出结构校验
@@ -743,9 +875,11 @@ export interface Lookups {
   meta?: Record<string, unknown>;
 }
 
-export const builtinLookups: Lookups;
+type ReadonlyLookup<T> = T extends object ? { readonly [K in keyof T]: ReadonlyLookup<T[K]> } : T;
+
+export const builtinLookups: ReadonlyLookup<Lookups>;
 export function getLookups(): Lookups;
-export function setLookups(lookups: Lookups): Lookups;
+export function setLookups(lookups: ReadonlyLookup<Lookups>): Lookups;
 export function resetLookups(): Lookups;
 
 // ================================================================ 工具

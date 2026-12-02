@@ -1,4 +1,5 @@
 import { ReportShapeError } from "./errors.js";
+import { qizhengTransitText } from "./transits.js";
 
 /**
  * 报告输出 schema 与结构校验。
@@ -126,11 +127,18 @@ export function assertReportShape(kind, data) {
 // ---------------------------------------------------------------- 提示词
 
 /** 八字提示词 */
-export function baziPrompts({ chart, input, yun = null }) {
+export function baziPrompts({ chart, input, yun = null, currentLuck = null }) {
   const yunLine = yun
     ? `\n大运: ${yun.daYun.filter((d) => d.ganZhi).slice(0, 8).map((d) => `${d.ganZhi}(${d.startAge}-${d.endAge}岁)`).join(" ")}` +
       `\n起运: ${yun.startAgeText}（${yun.startSolar}交运），${yun.forward ? "顺行" : "逆行"}`
     : "";
+  let currentLine = "";
+  if (currentLuck) {
+    const { date, time, daYun, liuNian } = currentLuck;
+    const range = daYun?.startDate && daYun.endDate ? `（${daYun.startDate}至${daYun.endDate}）` : "";
+    const period = daYun ? `${daYun.ganZhi || "起运前"}${range}` : "无可用运段";
+    currentLine = `\n报告时刻（北京时间）: ${date} ${time}\n当前大运: ${period}\n当前流年: ${liuNian.year}年 ${liuNian.ganZhi}，按立春时刻换年。`;
+  }
   const gong = chart.gongWei;
   return {
     system:
@@ -139,7 +147,7 @@ export function baziPrompts({ chart, input, yun = null }) {
       "coreMagnetic(advantage,xishen), fourPillars(career,Relationship,Wealth,Health), " +
       "recommendations(Strategic,Wealth,Energy), luckCycles(overview,recent)。" +
       "每个字段都必须有实质内容，不得留空。语气专业、克制、正面引导。" +
-      "不要编造具体年份的精确事件。",
+      "大运流年解读以报告时刻和给定的当前运段、流年为准。不要编造具体年份的精确事件。",
     user:
       `四柱: 年柱${chart.pillars.yearGZ} 月柱${chart.pillars.monthGZ} 日柱${chart.pillars.dayGZ} 时柱${chart.pillars.hourGZ}; ` +
       `日主${chart.dayMaster.gan}${chart.dayMaster.wuXing}; 性别${input.sex || "未知"}; ` +
@@ -148,14 +156,18 @@ export function baziPrompts({ chart, input, yun = null }) {
       `\n纳音: ${Object.entries(chart.naYin).map(([k, v]) => k + v).join(" ")}` +
       `\n命宫${gong.命宫} 胎元${gong.胎元} 身宫${gong.身宫}` +
       `\n神煞: ${chart.shenSha.map((s) => s.name + (s.hits.length ? "(" + s.hits.join("/") + ")" : "")).join(" ")}` +
-      yunLine,
+      yunLine + currentLine,
   };
 }
 
 /** 奇门提示词（把真实盘面喂给模型，而不是只给一个数字） */
 export function qimenPrompts({ question, pan }) {
   const board = pan.cells
-    .map((c) => `${c.gong}${c.num}宫: 天盘${c.skyGan}地盘${c.earthGan} ${c.star} ${c.door || "无门"} ${c.shen || "无神"}${c.labels.length ? " [" + c.labels.join("/") + "]" : ""}`)
+    .map((c) => {
+      const stems = [c.skyGan, c.guestSkyGan].filter(Boolean).join("、") || "无";
+      const stars = [c.star, c.guestStar].filter(Boolean).join("、") || "无星";
+      return `${c.gong}${c.num}宫: 天盘${stems} 地盘${c.earthGan} ${stars} ${c.door || "无门"} ${c.shen || "无神"}${c.labels.length ? " [" + c.labels.join("/") + "]" : ""}`;
+    })
     .join("\n");
   return {
     system:
@@ -168,32 +180,47 @@ export function qimenPrompts({ question, pan }) {
       `问题:「${question}」\n` +
       `起局: ${pan.date} ${pan.time}｜${pan.dun}${pan.ju}局（${pan.usedTerm}${pan.yuan}，${pan.relation}）\n` +
       `日柱${pan.dayGZ} 时柱${pan.hourGZ}（旬首${pan.xunShou}，旬空${pan.kong.zhi.join("")}）\n` +
-      `值符${pan.zhiFu.star}落${pan.zhiFu.palace}宫，值使${pan.zhiShi.door}落${pan.zhiShi.palace}宫，驿马在${pan.yiMa.palace}宫\n` +
+      `值符${pan.zhiFu.star}落${pan.zhiFu.landingPalace ?? pan.zhiFu.palace}宫，值使${pan.zhiShi.door}落${pan.zhiShi.landingPalace ?? pan.zhiShi.palace}宫，驿马在${pan.yiMa.palace}宫\n` +
       `${board}`,
   };
 }
 
 /** 七政四余提示词 */
 export function qizhengPrompts({ people, relationship, charts = [], synastry = null, transits = null }) {
-  const chartLine = (chart, name) =>
-    chart
-      ? `${name}: ` + chart.bodies.map((x) => `${x.body}${x.sign}${x.signDegree}°(${x.mansion}宿${x.mansionDegree}°${x.retrograde ? "逆" : ""}${x.dignity !== "平" ? "," + x.dignity : ""})`).join(" ")
-      : `${name}: （无星历）`;
+  const near = (item) => [item.signBoundary, item.mansionBoundary]
+    .filter((boundary) => boundary?.nearBoundary)
+    .map((boundary) => `临${boundary.adjacent}界`);
+  const chartLine = (chart, name) => {
+    if (!chart) return `${name}: （无星历）`;
+    const bodies = chart.bodies.map((x) => {
+      const flags = [x.retrograde ? "逆" : "", x.dignity !== "平" ? x.dignity : "", ...near(x)].filter(Boolean);
+      return `${x.body}${x.sign}${x.signDegree}°(${[`${x.mansion}宿${x.mansionDegree}°`, ...flags].join("、")})`;
+    }).join(" ");
+    if (!chart.natal) return `${name}: ${bodies}`;
+    const position = (p) => {
+      const lodgment = `${p.branch}宫（宫主${p.palaceLord}），${p.mansion}宿${p.mansionDegree.toFixed(2)}°（度主${p.mansionLord ?? "未定义"}）`;
+      return [lodgment, ...near(p)].join("、");
+    };
+    const timeNote = chart.input.timeAssumed ? "（出生时刻缺省，以午时暂排）" : "";
+    return `${name}: ${bodies}\n命身${timeNote}: 安命${position(chart.natal.ming)}，安身${position(chart.natal.shen)}`;
+  };
   const aspectLine = synastry ? synastry.aspects.slice(0, 12).map((x) => `${x.a}–${x.b}${x.aspect}${x.orb}°`).join(" ") : "";
+  const dimensionLine = synastry ? synastry.dimensionScore.map((d) => `${d.dimension}（${d.basis}）`).join("；") : "";
   return {
     system:
       "你是精通七政四余合盘的命理师。根据双方的真实星历与相位统计，生成结构化中文合盘 JSON，键为: " +
       "profile(AProfile,BProfile各含 personality,degreeAnalysis,lovePerspective), " +
       "Analysis(part1含energyFoundation,interactionPoints; part2含riskAlerts,spiritualBlessings), " +
-      "relationship(totalScore数字, relationshipAssessment概述一句话, dimensionScore恰好5项数组且 " +
-      "dimension 依次为 默契度/支持力/长久性/财富力/沟通感, 每项{score1-5,analysis,dimension}), " +
+      "relationship(relationshipAssessment概述一句话, summary, dimensionScore恰好5项数组且 " +
+      "dimension 依次为 默契度/支持力/长久性/财富力/沟通感, 每项{analysis,dimension}), " +
       "trendAnalysis(summary,keyPeriods)。" +
-      "必须紧扣给出的星曜入宫入宿与相位来断，每个字段都要有实质内容、不得留空。",
+      "依据星曜入宫入宿与各维度相位撰写解读。盘面标为临界时请说明归属可能变化。出生时刻缺省时，明确基于午时暂排，相关解读为暂估。评分由程序填入，文案中请避免重述数值评分。每个字段都要有实质内容。",
     user:
       people.map((x, i) => `第${i + 1}方: ${x.name || ""} ${x.date || ""} ${x.time || ""} ${x.place || ""} ${x.sex || ""}`).join("\n") +
       `\n关系类型: ${relationship}` +
       (charts.length ? "\n" + charts.map((c, i) => chartLine(c, `第${i + 1}方星盘`)).join("\n") : "") +
-      (synastry ? `\n相位统计(${synastry.aspectCount}组, 综合${synastry.totalScore}/100): ${aspectLine}` : "") +
-      (transits ? `\n当前流曜: 木星在${transits.木星}、土星在${transits.土星}（${transits.date}）` : ""),
+      (synastry ? `\n相位统计（${synastry.aspectCount}组）: ${aspectLine}\n各维度依据: ${dimensionLine}` : "") +
+      (synastry?.estimated ? `\n出生时刻缺省的方次: ${synastry.assumedPeople.join("、")}，评分暂估。` : "") +
+      (transits ? `\n${qizhengTransitText(transits)}` : ""),
   };
 }

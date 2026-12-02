@@ -5,6 +5,7 @@ import {
   moonLongitude,
   planetGeocentric,
   julianDayFromLocal,
+  fromJulianDay,
   centuries,
   angularDistance,
   norm360,
@@ -14,15 +15,114 @@ import {
   mansionOf,
   signOf,
   fourRemainders,
+  getZiQiConfig,
+  setZiQiConfig,
   deltaT,
   MANSIONS_J2000,
   mansionBoundaries,
+  getMansionTable,
+  resetMansionTable,
+  setMansionTable,
 } from "../src/index.js";
 import { solarTermsFor } from "../src/calendar/jieqi.js";
 
 const TERM_ANGLE = {
   春分: 0, 谷雨: 30, 夏至: 90, 秋分: 180, 冬至: 270, 立春: 315, 大寒: 300, 小满: 60,
 };
+
+test("儒略日反算到分钟时正确进位到下一小时、日和年", () => {
+  const cases = [
+    [[2026, 12, 2, 13, 59.75, 0], { y: 2026, m: 12, d: 2, hour: 14, minute: 0 }],
+    [[2026, 12, 31, 0, 59.5, 0], { y: 2026, m: 12, d: 31, hour: 1, minute: 0 }],
+    [[2024, 2, 29, 23, 59.75, 0], { y: 2024, m: 3, d: 1, hour: 0, minute: 0 }],
+    [[2026, 12, 31, 23, 59.75, 0], { y: 2027, m: 1, d: 1, hour: 0, minute: 0 }],
+    [[2026, 12, 31, 23, 59.25, 0], { y: 2026, m: 12, d: 31, hour: 23, minute: 59 }],
+  ];
+  for (const [input, expected] of cases) assert.deepEqual(fromJulianDay(julianDayFromLocal(...input)), expected);
+  assert.throws(() => fromJulianDay(Infinity), RangeError);
+});
+
+test("入宫入宿拒绝非有限黄经与历元", () => {
+  for (const value of [NaN, Infinity, -Infinity]) {
+    assert.throws(() => signOf(value), RangeError);
+    assert.throws(() => mansionOf(value, 0), RangeError);
+    assert.throws(() => mansionOf(0, value), RangeError);
+  }
+  for (const tz of [null, true, "", "+8", 15]) {
+    assert.throws(() => qizhengChart({ date: "2026-02-10", tz }), RangeError);
+  }
+});
+
+test("替换宿表后，修改输入、公开快照或无效配置均不会破坏已生效的盘面", () => {
+  const input = { date: "2026-02-10", time: "12:00" };
+  const base = qizhengChart(input);
+  try {
+    const source = getMansionTable();
+    source[0].longitude += 0.001;
+    const configured = setMansionTable(source);
+    const chart = qizhengChart(input);
+    source.length = 0;
+    configured[0].longitude = NaN;
+    getMansionTable()[0].star = "改动快照";
+    const sparse = getMansionTable();
+    delete sparse[0];
+    assert.throws(() => setMansionTable(sparse), TypeError);
+    assert.deepEqual(qizhengChart(input), chart);
+  } finally {
+    resetMansionTable();
+  }
+  assert.deepEqual(qizhengChart(input), base);
+});
+
+test("真实两盘按未经舍入的偏差计分，报告仍显示两位小数", () => {
+  const a = qizhengChart({ date: "1940-01-18", time: "01:43", tz: 8 });
+  const b = qizhengChart({ date: "1966-04-24", time: "12:30", tz: 8 });
+  const orb = Math.abs(angularDistance(a.byName.水星.longitude, b.byName.金星.longitude) - 60);
+  assert.ok(orb > 0.5 && orb < 0.505);
+  const pair = synastry(a, b);
+  assert.equal(pair.dimensionScore.find(({ dimension }) => dimension === "沟通感").score, 4);
+  assert.equal(pair.totalScore, 76);
+  assert.equal(aspectsBetween(a, b).find(({ a, b }) => a === "水星" && b === "金星").orb, 0.5);
+  assert.deepEqual(pair.aspects, aspectsBetween(a, b));
+});
+
+test("四余顺逆标记与黄经变化和紫气配置一致", () => {
+  const original = getZiQiConfig();
+  try {
+    for (const retrograde of [false, true]) {
+      setZiQiConfig({ retrograde });
+      const today = qizhengChart({ date: "2026-12-02" });
+      const tomorrow = qizhengChart({ date: "2026-12-03" });
+      for (const [body, expected] of Object.entries({ 罗睺: true, 计都: true, 月孛: false, 紫气: retrograde })) {
+        const movement = norm360(tomorrow.byName[body].longitude - today.byName[body].longitude + 180) - 180;
+        assert.equal(movement < 0, expected, body);
+        assert.equal(today.byName[body].retrograde, expected, body);
+      }
+    }
+  } finally {
+    setZiQiConfig(original);
+  }
+});
+
+test("无效紫气配置在设置时拒绝，且调用方无法修改已保存的配置", () => {
+  const original = getZiQiConfig();
+  const input = { date: "1995-08-15", time: "14:30" };
+  const position = qizhengChart(input).byName.紫气.longitude;
+  try {
+    for (const config of [{ periodYears: 0 }, { periodYears: -1 }, { epochLongitude: NaN }, { epochJd: Infinity }]) {
+      assert.throws(() => setZiQiConfig(config), RangeError);
+      assert.deepEqual(getZiQiConfig(), original);
+    }
+    assert.throws(() => setZiQiConfig({ retrograde: "false" }), TypeError);
+    assert.throws(() => setZiQiConfig(null), TypeError);
+    setZiQiConfig(original).periodYears = 0;
+    assert.equal(qizhengChart(input).byName.紫气.longitude, position);
+    setZiQiConfig({ periodYears: Number.MIN_VALUE });
+    assert.ok(Number.isFinite(qizhengChart(input).byName.紫气.longitude));
+  } finally {
+    setZiQiConfig(original);
+  }
+});
 
 test("太阳：节气时刻的视黄经等于 15° 整数倍", () => {
   for (const year of [1980, 2000, 2026, 2050]) {
@@ -123,7 +223,7 @@ test("宿度表：28 宿完整、距星标注有效", () => {
     assert.ok(m.star && m.star.trim().length > 0, `${m.name} 缺距星`);
     assert.ok(m.longitude >= 0 && m.longitude < 360, `${m.name} 黄经越界`);
   }
-  // 觜宿是二十八宿中最窄的一宿（约 2.4°），可作为宿度数据自洽性的旁证
+  // V/50 的 δ Ori 与 λ Ori 转到当日黄道后先参后觜。
   const t = centuries(julianDayFromLocal(2025, 1, 1, 0, 0, 8));
   const bounds = mansionBoundaries(t);
   const spans = bounds.map((b, i) => ({
@@ -131,8 +231,11 @@ test("宿度表：28 宿完整、距星标注有效", () => {
     span: norm360(bounds[(i + 1) % bounds.length].start - b.start),
   }));
   const narrowest = spans.reduce((m, s) => (s.span < m.span ? s : m));
-  assert.equal(narrowest.name, "觜", `最窄的宿应为觜宿，实为 ${narrowest.name}`);
-  assert.ok(narrowest.span < 4, `觜宿跨度应很小，实为 ${narrowest.span.toFixed(2)}°`);
+  assert.equal(narrowest.name, "参");
+  assert.ok(narrowest.span > 1.3 && narrowest.span < 1.4);
+  const bi = MANSIONS_J2000.find((m) => m.name === "壁");
+  assert.equal(bi.hr, 39);
+  assert.ok(Math.abs(bi.longitude - 9.15623) < 0.00001);
 });
 
 test("合盘：评分全部来自真实相位", () => {

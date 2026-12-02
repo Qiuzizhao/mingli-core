@@ -9,7 +9,8 @@ import {
 } from "./constants.js";
 import { gzYear, gzMonth, gzDay, gzHour, hourZhiIndex } from "./ganzhi.js";
 import { tenGod, yinYangOfGan, yinYangOfZhi } from "./wuxing.js";
-import { assertDateStr, assertHour, parseTime } from "../utils/validate.js";
+import { assertDateStr, assertHour, assertMinute, assertLateZiHour, parseTime } from "../utils/validate.js";
+import { shiftDate } from "./civil.js";
 import { naYin } from "../bazi/nayin.js";
 import { xunShou, xunKong, xunKongText } from "../bazi/xun.js";
 import { diShi } from "../bazi/changsheng.js";
@@ -21,14 +22,6 @@ export const PILLAR_NAMES = ["年柱", "月柱", "日柱", "时柱"];
 /** 地支藏干（本气在首位） */
 export const hiddenStems = (zhi) => CANG_GAN[zhi] || [];
 
-/** 日期加天数（纯公历计算） */
-const shiftDate = (dateStr, days) => {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-};
-
 /**
  * 时柱（含"晚子时"口径）。
  *
@@ -38,6 +31,7 @@ const shiftDate = (dateStr, days) => {
  * 两者只在 23 点这一个时辰内不同。
  */
 export function hourPillar(dateStr, hour, lateZiHour = "next") {
+  assertLateZiHour(lateZiHour);
   const h = assertHour(hour);
   let dayGan = gzDay(dateStr)[0];
   if (h === 23 && lateZiHour !== "same") dayGan = gzDay(shiftDate(dateStr, 1))[0];
@@ -57,7 +51,7 @@ export function baziPillars(dateStr, hour = 12, opts = {}) {
   const yearGZ = gzYear(dateStr);
   const monthGZ = gzMonth(dateStr, yearGZ);
   const dayGZ = gzDay(dateStr);
-  return { yearGZ, monthGZ, dayGZ, hourGZ: hourPillar(dateStr, h, opts.lateZiHour === "same" ? "same" : "next") };
+  return { yearGZ, monthGZ, dayGZ, hourGZ: hourPillar(dateStr, h, opts.lateZiHour) };
 }
 
 /**
@@ -70,13 +64,13 @@ export function baziPillarsExact(dateStr, hour = 12, minute = 0, opts = {}) {
   assertDateStr(dateStr);
   const h = assertHour(hour);
   const [y, m, d] = dateStr.split("-").map(Number);
-  const lunar = Solar.fromYmdHms(y, m, d, h, minute, 0).getLunar();
+  const lunar = Solar.fromYmdHms(y, m, d, h, assertMinute(minute), 0).getLunar();
   const dayGZ = lunar.getDayInGanZhi();
   return {
     yearGZ: lunar.getYearInGanZhiExact(),
     monthGZ: lunar.getMonthInGanZhiExact(),
     dayGZ,
-    hourGZ: hourPillar(dateStr, h, opts.lateZiHour === "same" ? "same" : "next"),
+    hourGZ: hourPillar(dateStr, h, opts.lateZiHour),
   };
 }
 
@@ -159,10 +153,11 @@ export function baziChart(input = {}, opts = {}) {
   const { hour, minute } =
     input.time !== undefined
       ? parseTime(input.time)
-      : { hour: assertHour(input.hour ?? 12), minute: Number(input.minute ?? 0) };
+      : { hour: assertHour(input.hour ?? 12), minute: assertMinute(input.minute ?? 0) };
 
-  const termBoundary = opts.termBoundary === "exact" ? "exact" : "date";
-  const lateZiHour = opts.lateZiHour === "same" ? "same" : "next";
+  const { termBoundary = "date" } = opts;
+  if (termBoundary !== "date" && termBoundary !== "exact") throw new RangeError("换柱口径应为 date 或 exact");
+  const lateZiHour = assertLateZiHour(opts.lateZiHour);
   const { yearGZ, monthGZ, dayGZ, hourGZ } =
     termBoundary === "exact"
       ? baziPillarsExact(date, hour, minute, { lateZiHour })
@@ -273,7 +268,7 @@ export function baziChartDisplay(chart) {
 
 /** 农历信息（月/日中文 + 生肖年 + 节气日标记） */
 export function lunarOf(dateStr) {
-  const [y, m, d] = dateStr.split("-").map(Number);
+  const { year: y, month: m, day: d } = assertDateStr(dateStr);
   const lunar = Solar.fromYmd(y, m, d).getLunar();
   const jieQi = lunar.getJieQi();
   return {

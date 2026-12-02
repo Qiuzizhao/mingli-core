@@ -1,107 +1,109 @@
-import { norm360, precessLongitude } from "./astro/julian.js";
+import { Ecliptic, Spherical, VectorFromSphere } from "#astronomy";
+import { DEG, J2000, norm360, obliquity, precessLongitude } from "./astro/julian.js";
+import { MANSION_STARS } from "./astro/mansion-stars.js";
+import { timeFromTT } from "./astro/precision.js";
 
-/**
- * 二十八宿 与 十二宫 / 十二次。
- *
- * 宿度体系说明（重要）：
- *   二十八宿是恒星背景上的分界。本库以各宿**距星在 J2000 的黄经**为基准，
- *   再按黄经总岁差（约 1.397°/世纪）平移到盘面日期——也就是让宿界随恒星移动（古法本意）。
- *   距星黄经取自常用星表的近似值（精度约 ±1°），足以判定入宿；
- *   若需贴合某历代官方宿度，可用 setMansionTable() 整体替换 28 项。
- *
- * 十二宫按**回归黄道** 30° 等分（白羊 0° 起），即今日多数七政四余软件的用法；
- * 十二次名与十二宫一一对应（降娄=白羊、大梁=金牛……）。
- */
+/** 二十八宿距星在 J2000 平黄道的黄经。 */
+const defaultMansions = MANSION_STARS.map(([name, star, hr, ra, dec]) => {
+  const eps = obliquity(0) * DEG;
+  const longitude = norm360(Math.atan2(
+    Math.sin(ra * DEG) * Math.cos(eps) + Math.tan(dec * DEG) * Math.sin(eps),
+    Math.cos(ra * DEG)
+  ) / DEG);
+  return { name, star, hr, longitude };
+});
 
-/**
- * 二十八宿：宿名 + 距星（按天文星名标注）+ J2000 黄经（度）。
- * 距星取各宿的标准定位星；数值为该星在 J2000 历元的黄经，使用时按岁差平移到盘面日期。
- */
-export const MANSIONS_J2000 = [
-  { name: "角", star: "α Vir (Spica)", longitude: 203.83 },
-  { name: "亢", star: "κ Vir", longitude: 213.2 },
-  { name: "氐", star: "α Lib", longitude: 224.98 },
-  { name: "房", star: "π Sco", longitude: 240.36 },
-  { name: "心", star: "σ Sco", longitude: 246.72 },
-  { name: "尾", star: "μ Sco", longitude: 256.85 },
-  { name: "箕", star: "γ Sgr", longitude: 271.85 },
-  { name: "斗", star: "φ Sgr", longitude: 282.28 },
-  { name: "牛", star: "β Cap", longitude: 304.99 },
-  { name: "女", star: "ε Aqr", longitude: 315.72 },
-  { name: "虚", star: "β Aqr", longitude: 323.53 },
-  { name: "危", star: "α Aqr", longitude: 333.62 },
-  { name: "室", star: "α Peg", longitude: 353.42 },
-  { name: "壁", star: "γ Peg", longitude: 2.98 },
-  { name: "奎", star: "η And", longitude: 8.9 },
-  { name: "娄", star: "β Ari", longitude: 33.2 },
-  { name: "胃", star: "35 Ari", longitude: 43.53 },
-  { name: "昴", star: "17 Tau", longitude: 59.3 },
-  { name: "毕", star: "ε Tau", longitude: 68.1 },
-  { name: "觜", star: "λ Ori", longitude: 83.75 },
-  { name: "参", star: "δ Ori", longitude: 86.1 },
-  { name: "井", star: "μ Gem", longitude: 95.72 },
-  { name: "鬼", star: "θ Cnc", longitude: 124.75 },
-  { name: "柳", star: "δ Hya", longitude: 133.32 },
-  { name: "星", star: "α Hya", longitude: 141.22 },
-  { name: "张", star: "υ¹ Hya", longitude: 148.5 },
-  { name: "翼", star: "α Crt", longitude: 161.2 },
-  { name: "轸", star: "γ Crv", longitude: 190.2 },
-];
+const copyMansions = (table) => table.map((entry) => ({ ...entry }));
+export const MANSIONS_J2000 = copyMansions(defaultMansions);
+let customTable = null;
 
-let mansionTable = MANSIONS_J2000;
-
-/** 整体替换宿度表（[{name, star, longitude}]，longitude 为 J2000 黄经） */
+/** 自订宿界以 J2000 黄经为准。 */
 export function setMansionTable(table) {
   if (!Array.isArray(table) || table.length !== 28) throw new TypeError("宿度表必须是 28 项数组");
-  mansionTable = table;
-  return mansionTable;
+  const entries = Array.from(table);
+  if (!entries.every((entry) => entry && typeof entry.name === "string" && entry.name &&
+      typeof entry.star === "string" && Number.isFinite(entry.longitude))) {
+    throw new TypeError("宿度表每项需要宿名、距星与有限黄经");
+  }
+  if (new Set(entries.map((entry) => entry.name)).size !== 28 ||
+      new Set(entries.map((entry) => norm360(entry.longitude))).size !== 28) {
+    throw new RangeError("宿名及宿界黄经必须互不重复");
+  }
+  const isDefault = entries.every(({ name, star, hr, longitude }, i) => {
+    const builtIn = defaultMansions[i];
+    return name === builtIn.name && star === builtIn.star && hr === builtIn.hr && longitude === builtIn.longitude;
+  });
+  customTable = isDefault ? null : copyMansions(entries);
+  return getMansionTable();
 }
-export const getMansionTable = () => mansionTable;
+export const getMansionTable = () => copyMansions(customTable ?? defaultMansions);
 export const resetMansionTable = () => {
-  mansionTable = MANSIONS_J2000;
-  return mansionTable;
+  customTable = null;
+  return getMansionTable();
 };
 
-/** 各宿在给定世纪（t）的起始黄经，按黄经升序 */
+/** 内置距星按自行、岁差和章动转到当日真黄道，按黄经排序。 */
 export function mansionBoundaries(t) {
-  return mansionTable
-    .map((m, i) => ({ name: m.name, star: m.star, index: i, start: precessLongitude(m.longitude, t) }))
-    .sort((a, b) => a.start - b.start);
+  if (!Number.isFinite(t)) throw new RangeError("宿界历元须为有限数值");
+  if (customTable) {
+    return customTable
+      .map((m, i) => ({ name: m.name, star: m.star, index: i, start: precessLongitude(m.longitude, t) }))
+      .sort((a, b) => a.start - b.start);
+  }
+  const time = timeFromTT(J2000 + t * 36525);
+  const years = t * 100;
+  return MANSION_STARS.map(([name, star, , ra, dec, pmRa, pmDec], index) => {
+    const raOfDate = ra + years * pmRa / (3600 * Math.cos(dec * DEG));
+    const decOfDate = dec + years * pmDec / 3600;
+    const vector = VectorFromSphere(new Spherical(decOfDate, norm360(raOfDate), 1), time);
+    return { name, star, index, start: Ecliptic(vector).elon };
+  }).sort((a, b) => a.start - b.start);
 }
 
-/**
- * 黄经 → 所在宿（含入宿度）。
- * @param {number} longitude 黄经（度）
- * @param {number} t 儒略世纪数（岁差平移用）
- */
-export function mansionOf(longitude, t) {
-  const bounds = mansionBoundaries(t);
+// 只在显示舍入会碰到上界时向下调整。归类始终用未经舍入的角度。
+function displayDegree(offset, span) {
+  const scale = 1000;
+  return Math.min(Math.round(offset * scale), Math.max(0, Math.ceil(span * scale) - 1)) / scale;
+}
+
+function boundaryFor(offset, span, lower, upper, tolerance) {
+  if (!Number.isFinite(tolerance) || tolerance < 0) throw new RangeError("临界容差须为非负有限角度");
+  const toUpper = span - offset;
+  const towardLower = offset <= toUpper;
+  const distance = towardLower ? offset : toUpper;
+  const nearest = towardLower ? lower : upper;
+  return { nearBoundary: distance <= tolerance, distance, tolerance, longitude: nearest.start, adjacent: nearest.name };
+}
+
+/** 用同一时刻的距星界线排多个曜，避免重复计算坐标。 */
+export function mansionFromBoundaries(longitude, bounds, tolerance) {
+  if (!Number.isFinite(longitude)) throw new RangeError("黄经须为有限数值");
   const lon = norm360(longitude);
-  let hit = null;
-  for (let i = 0; i < bounds.length; i++) {
-    const cur = bounds[i];
-    const next = bounds[(i + 1) % bounds.length];
-    const span = norm360(next.start - cur.start);
-    const off = norm360(lon - cur.start);
-    if (off < span) {
-      hit = { ...cur, span, offset: off };
+  let i = bounds.length - 1;
+  for (let index = bounds.length - 1; index >= 0; index--) {
+    if (bounds[index].start <= lon) {
+      i = index;
       break;
     }
   }
-  if (!hit) {
-    const cur = bounds[bounds.length - 1];
-    const next = bounds[0];
-    const span = norm360(next.start - cur.start);
-    hit = { ...cur, span, offset: norm360(lon - cur.start) };
-  }
+  const cur = bounds[i];
+  const next = bounds[(i + 1) % bounds.length];
+  const prev = bounds[(i + bounds.length - 1) % bounds.length];
+  const span = norm360(next.start - cur.start);
+  const offset = norm360(lon - cur.start);
   return {
-    name: hit.name,
-    star: hit.star,
-    start: Number(hit.start.toFixed(3)),
-    degree: Number(hit.offset.toFixed(3)),
-    span: Number(hit.span.toFixed(3)),
-    phase: hit.offset > hit.span / 2 ? "不及" : "已入",
+    name: cur.name, star: cur.star, start: cur.start,
+    degree: displayDegree(offset, span), span,
+    phase: offset > span / 2 ? "不及" : "已入",
+    ...(tolerance === undefined ? {} : {
+      boundary: boundaryFor(offset, span, { start: cur.start, name: prev.name }, next, tolerance),
+    }),
   };
+}
+
+/** 黄经所在宿。可传角度容差，返回最近宿界与相邻宿。 */
+export function mansionOf(longitude, t, tolerance) {
+  return mansionFromBoundaries(longitude, mansionBoundaries(t), tolerance);
 }
 
 /** 十二宫（回归黄道 30° 等分，白羊 0° 起） */
@@ -126,16 +128,21 @@ export const TWELVE_CI = [
   "寿星", "大火", "析木", "星纪", "玄枵", "娵訾",
 ];
 
-/** 黄经 → 十二宫 / 十二次 + 宫内度数 */
-export function signOf(longitude) {
+/** 黄经所在宫。可传角度容差，返回最近宫界与相邻宫。 */
+export function signOf(longitude, tolerance) {
+  if (!Number.isFinite(longitude)) throw new RangeError("黄经须为有限数值");
   const lon = norm360(longitude);
-  const idx = Math.floor(lon / 30) % 12;
-  const sign = TWELVE_SIGNS[idx];
+  // 与宫首直接比较，避免紧贴 360° 或整宫边界时除法进位。
+  const index = TWELVE_SIGNS.filter((entry) => entry.start <= lon).length - 1;
+  const sign = TWELVE_SIGNS[index];
+  const offset = lon - sign.start;
+  const next = TWELVE_SIGNS[(index + 1) % 12];
+  const prev = TWELVE_SIGNS[(index + 11) % 12];
   return {
-    index: idx,
-    name: sign.name,
-    en: sign.en,
-    ci: TWELVE_CI[idx],
-    degree: Number((lon - sign.start).toFixed(3)),
+    index, name: sign.name, en: sign.en, ci: TWELVE_CI[index],
+    degree: displayDegree(offset, 30),
+    ...(tolerance === undefined ? {} : {
+      boundary: boundaryFor(offset, 30, { start: sign.start, name: prev.name }, next, tolerance),
+    }),
   };
 }

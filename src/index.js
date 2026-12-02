@@ -18,3 +18,4 @@ export * from "./qizheng/index.js";
 export * from "./report/index.js";
 export * from "./data/index.js";
 export * from "./utils/random.js";
+export { assertDateStr, assertHour, parseTime } from "./utils/validate.js";

@@ -1,6 +1,7 @@
 import { Solar } from "lunar-javascript";
 import { GAN, ZHI, JIE_TO_ZHI } from "./constants.js";
 import { jieDatesFor, lastJieBefore } from "./jieqi.js";
+import { assertDateStr, assertHour } from "../utils/validate.js";
 
 /** 取模（对负数也返回非负结果，与干支循环语义一致） */
 const mod = (n, m) => ((n % m) + m) % m;
@@ -10,6 +11,7 @@ const mod = (n, m) => ((n % m) + m) % m;
  * @param {number} year 命理年份（已按立春调整过）
  */
 export function yearGanZhi(year) {
+  if (!Number.isSafeInteger(year)) throw new RangeError("干支年份须为整数");
   return GAN[mod(year - 4, 10)] + ZHI[mod(year - 4, 12)];
 }
 
@@ -18,8 +20,8 @@ export function yearGanZhi(year) {
  * 例：2026-02-03 → 乙巳年；2026-02-04（立春）→ 丙午年。
  */
 export function gzYear(dateStr) {
-  const y = Number(dateStr.slice(0, 4));
-  const lichun = (jieDatesFor(y)["立春"] || []).find((s) => s >= `${y}-01-01`);
+  const { year: y } = assertDateStr(dateStr);
+  const lichun = jieDatesFor(y).立春?.[0];
   const effectiveYear = lichun && dateStr >= lichun ? y : y - 1;
   return yearGanZhi(effectiveYear);
 }
@@ -32,9 +34,10 @@ export function gzYear(dateStr) {
  * 其余各月由寅月顺推：(寅月干 + 月支距寅的步数) % 10
  */
 export function gzMonth(dateStr, yGZ) {
+  const yearGanIndex = GAN.indexOf(yGZ?.[0]);
+  if (yearGanIndex < 0) throw new RangeError("月柱需要有效的年干");
   const { name } = lastJieBefore(dateStr);
   const monthZhi = JIE_TO_ZHI[name] || "丑";
-  const yearGanIndex = GAN.indexOf(yGZ[0]);
   const yinMonthGan = (2 * yearGanIndex + 2) % 10;
   const monthGan = (yinMonthGan + mod(ZHI.indexOf(monthZhi) - 2, 12)) % 10;
   return GAN[monthGan] + monthZhi;
@@ -42,7 +45,7 @@ export function gzMonth(dateStr, yGZ) {
 
 /** 日柱：标准万年历 60 甲子（由 lunar-javascript 提供） */
 export function gzDay(dateStr) {
-  const [y, m, d] = dateStr.split("-").map(Number);
+  const { year: y, month: m, day: d } = assertDateStr(dateStr);
   return Solar.fromYmd(y, m, d).getLunar().getDayInGanZhi();
 }
 
@@ -50,7 +53,7 @@ export function gzDay(dateStr) {
  * 时支序号：子 = 0（23:00-00:59 归子时）。
  * 注意本库不处理"晚子时换日"——23 点后日柱仍取当日（时柱口径见 hourPillar 的 lateZiHour）。
  */
-export const hourZhiIndex = (hour) => Math.floor(((hour + 1) % 24) / 2);
+export const hourZhiIndex = (hour) => Math.floor(((assertHour(hour) + 1) % 24) / 2);
 
 /**
  * 时柱：五鼠遁（日上起时）。
@@ -58,7 +61,9 @@ export const hourZhiIndex = (hour) => Math.floor(((hour + 1) % 24) / 2);
  * 即：时干 = (2 × 日干序 + 时支序) % 10
  */
 export function gzHour(dayGan, hour) {
+  const dayGanIndex = GAN.indexOf(dayGan);
+  if (dayGanIndex < 0) throw new RangeError("时柱需要有效的日干");
   const zhiIndex = hourZhiIndex(hour);
-  const ganIndex = (2 * GAN.indexOf(dayGan) + zhiIndex) % 10;
+  const ganIndex = (2 * dayGanIndex + zhiIndex) % 10;
   return GAN[ganIndex] + ZHI[zhiIndex];
 }

@@ -1,8 +1,8 @@
-import { GAN, ZHI } from "../calendar/constants.js";
 import { gzDay, gzHour } from "../calendar/ganzhi.js";
 import { xunShou, xunKong } from "../bazi/xun.js";
 import { jiaZiIndex } from "../bazi/jiazi.js";
-import { dingJu, shiftDate } from "./ju.js";
+import { assertHour, assertMinute } from "../utils/validate.js";
+import { dingJu } from "./ju.js";
 
 /**
  * 时家奇门排盘（转盘法）。
@@ -11,10 +11,9 @@ import { dingJu, shiftDate } from "./ju.js";
  *   1. 地盘三奇六仪：阳遁自局数宫起"戊"，按洛书数序顺布 戊己庚辛壬癸丁丙乙；阴遁逆布；
  *   2. 值符/值使：时干支的旬首所遁六仪（甲子戊、甲戌己、甲申庚、甲午辛、甲辰壬、甲寅癸）
  *      在地盘上的宫位，即"值符宫"；该宫的九星为值符星、八门为值使门；
- *   3. 天盘：把九星整体旋转，使值符星落到**时干**所在地盘宫（时干为甲则用旬首六仪）；
- *      三奇六仪随之移为"天盘干"；
- *   4. 八门：值使门自值符宫起，阳顺阴逆、跳过中宫，数过"时辰在本旬中的序数"；
- *   5. 八神：自值符宫起，阳遁顺布、阴遁逆布（值符、腾蛇、太阴、六合、白虎、玄武、九地、九天）；
+ *   3. 天盘：九星与天盘干沿八宫环转，值符星随时干，天禽及中五之干随天芮；
+ *   4. 八门：从旬首宫按洛书九宫数时，阳顺阴逆，中五寄坤；值使定落宫后八门沿八宫环转；
+ *   5. 八神：从天盘值符实际落宫起，沿八宫阳顺阴逆布；
  *   6. 附加状态：旬空（空亡）、驿马、门迫/门制、六仪击刑、三奇入墓、伏吟/反吟。
  */
 
@@ -27,12 +26,10 @@ export const SHEN8 = ["值符", "腾蛇", "太阴", "六合", "白虎", "玄武"
 export const YI_QI_ORDER = ["戊", "己", "庚", "辛", "壬", "癸", "丁", "丙", "乙"];
 /** 旬首 → 所遁六仪 */
 export const XUN_SHOU_YI = { 甲子: "戊", 甲戌: "己", 甲申: "庚", 甲午: "辛", 甲辰: "壬", 甲寅: "癸" };
-/** 八宫（洛书数序，跳过中五宫） */
-const EIGHT_PALACES = [1, 2, 3, 4, 6, 7, 8, 9];
+/** 八卦方位环序：坎艮震巽离坤兑乾。《古今图书集成》艺术典卷七百八。 */
+const EIGHT_PALACES = [1, 8, 3, 4, 9, 2, 7, 6];
 /** 九宫（洛书数序） */
 const NINE_PALACES = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-/** 阴遁的八宫序（逆飞） */
-const EIGHT_PALACES_REV = [9, 8, 7, 6, 4, 3, 2, 1];
 
 /** 宫的五行 */
 export const PALACE_WUXING = { 坎: "水", 坤: "土", 震: "木", 巽: "木", 中: "土", 乾: "金", 兑: "金", 艮: "土", 离: "火" };
@@ -51,12 +48,23 @@ export const ZHI_PALACE = {
 };
 
 const KE = { 木: "土", 土: "水", 水: "火", 火: "金", 金: "木" };
-const SHENG = { 木: "火", 火: "土", 土: "金", 金: "水", 水: "木" };
 /** 对冲宫：相隔四位（1↔9、2↔8、3↔7、4↔6） */
 const OPPOSITE = { 1: 9, 9: 1, 2: 8, 8: 2, 3: 7, 7: 3, 4: 6, 6: 4, 5: 5 };
+const mod = (n, length) => ((n % length) + length) % length;
+const hostPalace = (num) => num === 5 ? 2 : num;
+
+/** 以八宫方位环转，将原宫映射到天盘落宫。 */
+function turnPlate(origin, landing) {
+  const steps = EIGHT_PALACES.indexOf(landing) - EIGHT_PALACES.indexOf(origin);
+  return Object.fromEntries(EIGHT_PALACES.map((num, i) => [
+    num, EIGHT_PALACES[mod(i + steps, EIGHT_PALACES.length)],
+  ]));
+}
 
 /** 地盘三奇六仪：宫号 → 干 */
 export function earthPlate(ju, yang) {
+  if (!Number.isInteger(ju) || ju < 1 || ju > 9) throw new RangeError("局数应为 1-9 的整数");
+  if (typeof yang !== "boolean") throw new TypeError("阴阳遁标记须为布尔值");
   const out = {};
   for (let k = 0; k < 9; k++) {
     const num = yang ? ((ju - 1 + k) % 9) + 1 : (((ju - 1 - k) % 9) + 9) % 9 + 1;
@@ -75,7 +83,7 @@ const xunIndex = (hourGZ) => {
  * 排一盘时家奇门。
  * @param {object} input
  * @param {string} input.date YYYY-MM-DD
- * @param {string} [input.time] HH:mm
+ * @param {string} [input.time] HH:mm 或 HH:mm:ss
  * @param {number} [input.hour]
  * @param {number} [input.minute]
  * @param {object} [opts]
@@ -88,16 +96,10 @@ const xunIndex = (hourGZ) => {
 export function qimenPan(input = {}, opts = {}) {
   const date = input.date;
   if (!date) throw new TypeError("奇门起局需要 date（YYYY-MM-DD）");
-  const hour = input.time !== undefined ? Number(String(input.time).slice(0, 2)) : Number(input.hour ?? 12);
-  const minute = input.time !== undefined ? Number(String(input.time).slice(3, 5)) : Number(input.minute ?? 0);
-  const timeStr = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
-
-  // 晚子时（23 点后）按惯例归次日：起局的日干支、符头、时柱都用次日的
-  const lateZi = hour === 23 && opts.lateZiHour !== "same";
-  const judgeDate = lateZi ? shiftDate(date, 1) : date;
-
-  const ju = dingJu(judgeDate, timeStr, opts);
-  const { yang, ju: juNum } = ju;
+  const time = input.time ?? `${assertHour(input.hour ?? 12)}:${assertMinute(input.minute ?? 0)}`;
+  const ju = dingJu(date, time, opts);
+  const { time: timeStr, judgeDate, yang, ju: juNum } = ju;
+  const hour = Number(timeStr.slice(0, 2));
   const dayGZ = gzDay(judgeDate);
   const hourGZ = gzHour(dayGZ[0], hour);
 
@@ -110,37 +112,32 @@ export function qimenPan(input = {}, opts = {}) {
   const shouYi = XUN_SHOU_YI[shou];
   const zhiFuNum = ganToPalace[shouYi];
   // 中宫寄坤二宫：值符落中五宫时，八门/八神以坤二宫为"座位"（天禽星寄坤二）
-  const seatNum = zhiFuNum === 5 ? 2 : zhiFuNum;
+  const seatNum = hostPalace(zhiFuNum);
   // 时干所在地盘宫（时干为甲则用旬首六仪）
   const hourGan = hourGZ[0];
   const hourYi = hourGan === "甲" ? shouYi : hourGan;
   const hourGanNum = ganToPalace[hourYi];
+  const zhiFuLanding = hostPalace(hourGanNum);
 
-  // 天盘：九星整体旋转，使值符星落于时干宫
-  const offset = ((hourGanNum - zhiFuNum) % 9 + 9) % 9;
+  const starLanding = turnPlate(seatNum, zhiFuLanding);
+  const guestLanding = starLanding[2];
   const tianStar = {};
   const tianGan = {};
-  for (const num of NINE_PALACES) {
-    const target = ((num - 1 + offset) % 9) + 1;
+  for (const num of EIGHT_PALACES) {
+    const target = starLanding[num];
     tianStar[target] = NUM_STAR[num];
     tianGan[target] = diPan[num];
   }
 
-  // 八门：值使门自值符宫起，阳顺阴逆、跳过中宫，数"旬内序数"步
-  const order8 = yang ? EIGHT_PALACES : EIGHT_PALACES_REV;
-  const steps = xunIndex(hourGZ);
-  const doorPalace = {};
-  // 以"座位"为起点整体平移（座位即值符宫，中宫时寄坤二）
-  const doorStart = order8.indexOf(seatNum);
-  for (let k = 0; k < 8; k++) {
-    doorPalace[order8[(doorStart + k + steps) % 8]] = NUM_DOOR[order8[(doorStart + k) % 8]];
-  }
+  const direction = yang ? 1 : -1;
+  const zhiShiLanding = hostPalace(mod(zhiFuNum - 1 + direction * xunIndex(hourGZ), 9) + 1);
+  const doorLanding = turnPlate(seatNum, zhiShiLanding);
+  const doorPalace = Object.fromEntries(EIGHT_PALACES.map((num) => [doorLanding[num], NUM_DOOR[num]]));
 
-  // 八神：自值符宫起，阳顺阴逆（跳过中宫）
-  const shenStart = order8.indexOf(seatNum);
+  const shenStart = EIGHT_PALACES.indexOf(zhiFuLanding);
   const shenPalace = {};
-  for (let k = 0; k < 8; k++) {
-    const num = order8[(shenStart + k) % 8];
+  for (let k = 0; k < EIGHT_PALACES.length; k++) {
+    const num = EIGHT_PALACES[mod(shenStart + direction * k, EIGHT_PALACES.length)];
     shenPalace[num] = SHEN8[k];
   }
 
@@ -152,49 +149,55 @@ export function qimenPan(input = {}, opts = {}) {
 
   const cells = NINE_PALACES.map((num) => {
     const gong = NUM_PALACE[num];
-    const star = tianStar[num];
+    const star = tianStar[num] || "";
+    const guestStar = num === guestLanding ? NUM_STAR[5] : "";
     const door = doorPalace[num] || "";
     const earthGan = diPan[num];
-    const skyGan = tianGan[num];
+    const skyGan = tianGan[num] || "";
+    const guestSkyGan = guestStar ? diPan[5] : "";
     const isCenter = num === 5;
 
     const doorWuXing = DOOR_WUXING[door];
     const gongWuXing = PALACE_WUXING[gong];
     const menPo = Boolean(door) && KE[doorWuXing] === gongWuXing; // 门克宫 = 门迫
     const menZhi = Boolean(door) && KE[gongWuXing] === doorWuXing; // 宫克门 = 门制
-    const jiXingGan = JI_XING[earthGan] === num ? earthGan : JI_XING[skyGan] === num ? skyGan : "";
-    const ruMuGan = RU_MU[earthGan] === num ? earthGan : RU_MU[skyGan] === num ? skyGan : "";
+    const stems = [earthGan, skyGan, guestSkyGan];
+    const jiXing = stems.some((gan) => JI_XING[gan] === num);
+    const ruMu = stems.some((gan) => RU_MU[gan] === num);
     const kong = kongPalaces.includes(num);
-    const fuYin = earthGan === skyGan; // 天地盘同干 = 伏吟
-    const fanYin = star && tianStar[OPPOSITE[num]] === NUM_STAR[num] && num !== 5; // 星落对宫 = 反吟
+    const fuYin = earthGan === skyGan;
+    const fanYin = !isCenter && tianStar[OPPOSITE[num]] === NUM_STAR[num];
 
     const labels = [];
     if (kong) labels.push("空亡");
     if (menPo) labels.push("门迫");
     if (menZhi) labels.push("门制");
-    if (jiXingGan) labels.push("击刑");
-    if (ruMuGan) labels.push("入墓");
-    if (fuYin && num !== 5) labels.push("伏吟");
+    if (jiXing) labels.push("击刑");
+    if (ruMu) labels.push("入墓");
+    if (fuYin) labels.push("伏吟");
     if (fanYin) labels.push("反吟");
     if (num === yiMaPalace) labels.push("驿马");
-    if (num === zhiFuNum) labels.push("值符");
+    if (num === zhiFuLanding) labels.push("值符");
+    if (num === zhiShiLanding) labels.push("值使");
     if (num === hourGanNum) labels.push("时干");
 
     return {
       num,
       gong,
       star,
-      starJi: star === "天禽" ? "坤" : "", // 天禽寄坤二宫
+      starJi: guestStar ? "坤" : "",
+      guestStar,
       door,
       shen: shenPalace[num] || "",
       earthGan,
       skyGan,
+      guestSkyGan,
       kong,
       menPo,
       menZhi,
-      jiXing: Boolean(jiXingGan),
-      ruMu: Boolean(ruMuGan),
-      fuYin: fuYin && num !== 5,
+      jiXing,
+      ruMu,
+      fuYin,
       fanYin,
       isCenter,
       yiMa: num === yiMaPalace,
@@ -208,7 +211,7 @@ export function qimenPan(input = {}, opts = {}) {
   return {
     date,
     judgeDate,
-    lateZiHour: lateZi,
+    lateZiHour: judgeDate !== date,
     time: timeStr,
     dayGZ,
     hourGZ,
@@ -224,8 +227,14 @@ export function qimenPan(input = {}, opts = {}) {
     relation: ju.relation,
     chaoshenDays: ju.chaoshenDays,
     leap: ju.leap,
-    zhiFu: { star: zhiFuStar, palace: NUM_PALACE[zhiFuNum], num: zhiFuNum, seat: seatNum, seatPalace: NUM_PALACE[seatNum] },
-    zhiShi: { door: zhiShiDoor, palace: NUM_PALACE[seatNum], num: seatNum },
+    zhiFu: {
+      star: zhiFuStar, palace: NUM_PALACE[zhiFuNum], num: zhiFuNum, seat: seatNum,
+      seatPalace: NUM_PALACE[seatNum], landingNum: zhiFuLanding, landingPalace: NUM_PALACE[zhiFuLanding],
+    },
+    zhiShi: {
+      door: zhiShiDoor, palace: NUM_PALACE[seatNum], num: seatNum,
+      landingNum: zhiShiLanding, landingPalace: NUM_PALACE[zhiShiLanding],
+    },
     hourGanPalace: { num: hourGanNum, palace: NUM_PALACE[hourGanNum] },
     kong: { zhi: kongZhi, palaces: kongPalaces.map((n) => NUM_PALACE[n]) },
     yiMa: { zhi: yiMaZhi, num: yiMaPalace, palace: NUM_PALACE[yiMaPalace] },
@@ -248,7 +257,7 @@ function yiMaOf(hourZhi) {
 
 /** 报数起局：以所报之数（1-9）直接定局，符使与空亡仍按实际时辰推 */
 export function qimenPanByNumber(number, input = {}, opts = {}) {
-  const n = Number(number);
+  const n = typeof number === "string" && /^\d+$/.test(number.trim()) ? Number(number) : number;
   if (!Number.isInteger(n) || n < 1 || n > 9) throw new RangeError(`报数起局需要 1-9 的整数，收到: ${number}`);
   return qimenPan(input, { ...opts, ju: n });
 }
@@ -268,13 +277,16 @@ export function toRendererBoard(pan) {
       gong: c.gong,
       kong: c.kong,
       shen: { name: c.shen || "", describe: "" },
-      star: { name: c.star, describe: c.starJi ? `寄${c.starJi}宫` : "" },
+      star: {
+        name: [c.star, c.guestStar].filter(Boolean).join("、"),
+        describe: c.guestStar ? "天禽随天芮" : c.starJi ? `寄${c.starJi}宫` : "",
+      },
       di_pan: [stem(c.earthGan)],
       men_po: c.menPo,
       ji_xing: c.jiXing,
       xing_mu: false,
       yin_gan: [],
-      tian_pan: [stem(c.skyGan)],
+      tian_pan: [c.skyGan, c.guestSkyGan].filter(Boolean).map(stem),
       labels: c.labels,
     };
   });

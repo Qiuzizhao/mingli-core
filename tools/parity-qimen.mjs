@@ -8,11 +8,10 @@
  *
  * 另附：二十四节气三元局数表的完整性、阴阳遁归属、符头与三元对应关系。
  *
- * 用法: node tools/parity-qimen.mjs [startYear] [endYear] [stepHours]
+ * 用法: node tools/parity-qimen.mjs [startYear] [endYear] [stepHours] [拆补|置闰]
  */
 import {
   qimenPan,
-  earthPlate,
   YI_QI_ORDER,
   NUM_STAR,
   NUM_DOOR,
@@ -20,7 +19,7 @@ import {
   JU_TABLE,
   YANG_DUN_TERMS,
   fuTou,
-  dingJu,
+  xunIndex,
   ZHI_PALACE,
 } from "../src/index.js";
 import { SOLAR_TERMS } from "../src/calendar/jieqi.js";
@@ -28,9 +27,12 @@ import { SOLAR_TERMS } from "../src/calendar/jieqi.js";
 const START_YEAR = Number(process.argv[2]) || 1990;
 const END_YEAR = Number(process.argv[3]) || 2035;
 const STEP_HOURS = Number(process.argv[4]) || 7;
+const METHOD = process.argv[5] || "拆补";
+if (!["拆补", "置闰"].includes(METHOD)) throw new TypeError("定局方法应为拆补或置闰");
 
 const failures = [];
 let pans = 0;
+let leapPans = 0;
 let checks = 0;
 const bad = (msg, pan) => failures.push(`${msg} @ ${pan.date} ${pan.time}`);
 const assert_ = (cond, msg, pan) => {
@@ -49,25 +51,28 @@ while (cursor <= end) {
   const time = `${pad(dt.getUTCHours())}:00`;
   let pan;
   try {
-    pan = qimenPan({ date, time });
+    pan = qimenPan({ date, time }, { method: METHOD });
   } catch (e) {
     failures.push(`起局抛错 ${date} ${time}: ${e.message}`);
     cursor += STEP_HOURS * 3600000;
     continue;
   }
   pans++;
+  if (pan.leap) leapPans++;
 
   // 1. 地盘：九宫各一干，且恰为六仪三奇的一个排列
   const diSet = pan.cells.map((c) => c.earthGan).sort().join("");
   assert_(diSet === [...YI_QI_ORDER].sort().join(""), "地盘九干不成排列", pan);
 
   // 2. 天盘：同样是一个排列（转盘只是重排）
-  const tianSet = pan.cells.map((c) => c.skyGan).sort().join("");
+  const tianSet = pan.cells.flatMap((c) => [c.skyGan, c.guestSkyGan]).sort().join("");
   assert_(tianSet === diSet, "天盘九干不是地盘的重排", pan);
 
   // 3. 九星各一次
-  const stars = pan.cells.map((c) => c.star).sort().join(",");
+  const stars = pan.cells.flatMap((c) => [c.star, c.guestStar]).filter(Boolean).sort().join(",");
   assert_(stars === Object.values(NUM_STAR).sort().join(","), "九星缺失或重复", pan);
+  assert_(pan.cells.some((c) => c.star === "天芮" && c.guestStar === "天禽" && c.guestSkyGan === pan.byNum[5].earthGan), "天禽或中五干未随天芮", pan);
+  assert_(!pan.byNum[5].star && !pan.byNum[5].skyGan, "中宫仍有天盘星或干", pan);
 
   // 4. 八门各一次（中宫无门）
   const doors = pan.cells.filter((c) => c.door).map((c) => c.door).sort().join(",");
@@ -79,17 +84,23 @@ while (cursor <= end) {
   assert_(shens === [...SHEN8].sort().join(","), "八神缺失或重复", pan);
 
   // 6. 值符星必落时干所在地盘宫（"值符随时干"）
-  const fuCell = pan.cells.find((c) => c.star === pan.zhiFu.star);
-  assert_(fuCell && fuCell.num === pan.hourGanPalace.num, "值符星未落在时干宫", pan);
+  const fuCell = pan.byNum[pan.zhiFu.landingNum];
+  const hourHost = pan.hourGanPalace.num === 5 ? 2 : pan.hourGanPalace.num;
+  assert_(fuCell.num === hourHost && [fuCell.star, fuCell.guestStar].includes(pan.zhiFu.star), "值符星未落在时干宫", pan);
+  assert_(fuCell.shen === "值符", "八神值符未随值符星", pan);
 
   // 7. 值使门 = 值符宫（中宫则寄坤二）的（地盘）八门，且必落八宫中
   assert_(pan.zhiShi.door === NUM_DOOR[pan.zhiFu.seat], "值使门取值错误", pan);
-  assert_(pan.zhiShi.num !== 5, "值使门不应在中宫", pan);
+  const doorStep = (pan.yang ? 1 : -1) * xunIndex(pan.hourGZ);
+  const doorPalace = (pan.zhiFu.num - 1 + doorStep + 9) % 9 + 1;
+  assert_(pan.zhiShi.landingNum === (doorPalace === 5 ? 2 : doorPalace), "值使未按九宫数时", pan);
+  assert_(pan.byNum[pan.zhiShi.landingNum].door === pan.zhiShi.door, "值使门与盘面不符", pan);
 
   // 8. 局数与阴阳遁
   assert_(pan.ju >= 1 && pan.ju <= 9, "局数越界", pan);
   assert_(pan.dun === (YANG_DUN_TERMS.has(pan.usedTerm) ? "阳遁" : "阴遁"), "阴阳遁与节气不符", pan);
   assert_(JU_TABLE[pan.usedTerm].includes(pan.ju), "局数不在该节气三元表中", pan);
+  assert_(!pan.leap || (METHOD === "置闰" && ["大雪", "芒种"].includes(pan.usedTerm)), "闰局节气异常", pan);
 
   // 9. 值符宫 = 旬首六仪所在地盘宫
   const shouPalace = pan.cells.find((c) => c.earthGan === pan.xunYi);
@@ -141,6 +152,8 @@ for (let y = START_YEAR; y <= Math.min(END_YEAR, START_YEAR + 5); y++) {
 
 console.log(`[qimen] 排盘自检: ${pans} 盘 / ${checks} 项不变量`);
 console.log(`[qimen] 符头抽查: ${fuChecks} 天`);
+if (!mnemonicOk) failures.push("局数表与口诀不符");
+console.log(`[qimen] 定局口径: ${METHOD}，其中闰局 ${leapPans} 盘`);
 if (failures.length === 0) {
   console.log("[qimen] ✅ 全部结构不变量成立");
 } else {

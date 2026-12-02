@@ -1,5 +1,8 @@
 import { gzDay } from "../calendar/ganzhi.js";
-import { lastSolarTermBefore, SOLAR_TERMS } from "../calendar/jieqi.js";
+import { lastSolarTermBefore, solarTermsFor, SOLAR_TERMS } from "../calendar/jieqi.js";
+import { assertLateZiHour, parseClockTime } from "../utils/validate.js";
+import { daysBetween, shiftDate } from "../calendar/civil.js";
+export { daysBetween, shiftDate };
 
 /**
  * 奇门遁甲定局（时家奇门）。
@@ -18,10 +21,9 @@ import { lastSolarTermBefore, SOLAR_TERMS } from "../calendar/jieqi.js";
  *   符头早于节气（**超神**）、晚于节气（**接气**）、正好同日（**正授**）三种情况。
  * 本库实现两种通行处理法，由 opts.method 指定：
  *   "拆补"（默认）——以节气为界，交节即换节气，元按符头就近判定，不做额外调整；
- *   "置闰"        —— 当超神达到 9 天及以上时置闰（借用上一个节气的局数），
- *                    古法将闰元置于芒种、大雪之后。
- * 两种方法在多数日期给出相同结果，只在超神接近/超过 9 天时不同；返回值里带
- * `chaoshenDays`（超神天数，负数为超神）便于自行核对所在流派。
+ *   "置闰" —— 按《遁甲演义》由上元符头连续推局，每节十五日。
+ *              芒种或大雪的上元早于本节十个公历日以上时，重排该节三元十五日。
+ * 两法均公开天文节气与实际用局节气。chaoshenDays 为符头日减交节日，负数为超神。
  */
 
 /** 二十四节气三元局数表：[上元, 中元, 下元] */
@@ -70,20 +72,6 @@ const YUAN_BY_ZHI = {
   辰: 2, 戌: 2, 丑: 2, 未: 2,
 };
 
-const MS_DAY = 86400000;
-
-/** 日期加减天数（纯公历） */
-export function shiftDate(dateStr, days) {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-}
-
-export const daysBetween = (a, b) =>
-  Math.round((Date.UTC(...b.split("-").map((v, i) => (i === 1 ? Number(v) - 1 : Number(v)))) -
-    Date.UTC(...a.split("-").map((v, i) => (i === 1 ? Number(v) - 1 : Number(v))))) / MS_DAY);
-
 /**
  * 符头：往前找最近的一个"甲日或己日"（含当日）。
  * 六十甲子以 5 天一候、甲己为符头，符头决定三元。
@@ -102,29 +90,63 @@ export function fuTou(dateStr) {
 /** 节气在 24 节气序列中的位置（奇门阴阳遁与置闰判断用） */
 export const termIndex = (name) => SOLAR_TERMS.indexOf(name);
 
+// 《遁甲演义》万历二十六年以己卯起大雪上元，十五日后甲午重起闰大雪。
+// 以公历 1598-11-25 己卯为首个可复算的上元，实际交节采用本库定气历。
+const LEAP_EPOCH = "1598-11-25";
+const leapCalendar = [{ start: LEAP_EPOCH, name: "大雪", year: 1598, leap: false }];
+
+function leapTermOn(judgeDate) {
+  if (judgeDate < LEAP_EPOCH) throw new RangeError(`置闰起局日期须在 ${LEAP_EPOCH} 或之后`);
+  let last = leapCalendar.at(-1);
+  let nextStart = shiftDate(last.start, 15);
+  while (nextStart <= judgeDate) {
+    const repeat = !last.leap && (last.name === "芒种" || last.name === "大雪") &&
+      daysBetween(last.start, solarTermsFor(last.year)[last.name].date) >= 10;
+    const name = repeat ? last.name : SOLAR_TERMS[(termIndex(last.name) + 1) % SOLAR_TERMS.length];
+    const year = last.year + (name === "小寒" ? 1 : 0);
+    last = { start: nextStart, name, year, leap: repeat };
+    leapCalendar.push(last);
+    nextStart = shiftDate(last.start, 15);
+  }
+  let low = 0;
+  let high = leapCalendar.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (leapCalendar[mid].start <= judgeDate) low = mid;
+    else high = mid - 1;
+  }
+  return leapCalendar[low];
+}
+
 /**
  * 定局。
  * @param {string} dateStr YYYY-MM-DD
- * @param {string} [timeStr] HH:mm（交节时刻判界用）
+ * @param {string} [timeStr] HH:mm 或 HH:mm:ss
  * @param {object} [opts]
  * @param {"拆补"|"置闰"} [opts.method] 默认"拆补"
  * @param {number} [opts.ju] 直接指定局数（报数起局用）
  * @param {"阳遁"|"阴遁"} [opts.dun] 直接指定阴阳遁
+ * @param {"next"|"same"} [opts.lateZiHour] 23 点后的术数日界，默认取次日
  */
 export function dingJu(dateStr, timeStr = "00:00", opts = {}) {
-  const term = lastSolarTermBefore(dateStr, timeStr);
+  const lateZiHour = assertLateZiHour(opts.lateZiHour);
+  const { method = "拆补" } = opts;
+  if (method !== "拆补" && method !== "置闰") throw new RangeError("奇门起局方法应为拆补或置闰");
+  const { hour, time } = parseClockTime(timeStr);
+  const term = lastSolarTermBefore(dateStr, time);
   if (!term) throw new Error(`无法定位节气: ${dateStr} ${timeStr}`);
-  const fu = fuTou(dateStr);
-  const chaoshenDays = daysBetween(term.date, fu.date); // 负数 = 超神（符头先到）
-  const method = opts.method === "置闰" ? "置闰" : "拆补";
+  const judgeDate = hour === 23 && lateZiHour === "next" ? shiftDate(dateStr, 1) : dateStr;
+  const fu = fuTou(judgeDate);
+  const scheduled = method === "置闰" ? leapTermOn(judgeDate) : null;
+  const termName = scheduled?.name ?? term.name;
+  const termDate = scheduled ? solarTermsFor(scheduled.year)[termName].date : term.date;
+  const chaoshenDays = daysBetween(termDate, scheduled?.start ?? fu.date);
 
-  let termName = term.name;
-  let leap = false;
-  if (method === "置闰" && chaoshenDays <= -9) {
-    // 置闰：超神满九天，借上一节气的局数（古法闰元置于芒种、大雪之后）
-    const i = termIndex(term.name);
-    termName = SOLAR_TERMS[(i - 1 + 24) % 24];
-    leap = true;
+  if (opts.ju != null && (!Number.isInteger(opts.ju) || opts.ju < 1 || opts.ju > 9)) {
+    throw new RangeError("局数应为 1-9 的整数");
+  }
+  if (opts.dun != null && opts.dun !== "阳遁" && opts.dun !== "阴遁") {
+    throw new RangeError("阴阳遁应为阳遁或阴遁");
   }
 
   const yang = opts.dun ? opts.dun === "阳遁" : YANG_DUN_TERMS.has(termName);
@@ -132,7 +154,8 @@ export function dingJu(dateStr, timeStr = "00:00", opts = {}) {
 
   return {
     date: dateStr,
-    time: timeStr,
+    judgeDate,
+    time,
     term: { name: term.name, date: term.date, time: term.time, index: termIndex(term.name) },
     usedTerm: termName,
     yuan: fu.yuanName,
@@ -140,7 +163,7 @@ export function dingJu(dateStr, timeStr = "00:00", opts = {}) {
     fuTou: fu,
     chaoshenDays,
     relation: chaoshenDays === 0 ? "正授" : chaoshenDays < 0 ? "超神" : "接气",
-    leap,
+    leap: scheduled?.leap ?? false,
     method,
     dun: yang ? "阳遁" : "阴遁",
     yang,

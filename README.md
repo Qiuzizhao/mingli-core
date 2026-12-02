@@ -27,9 +27,9 @@
 |---|---|---|
 | 每日日签 | 干支、冲煞、建除、幸运色、气场、宜忌 | ✅ 确定性引擎（1096 天真实数据验证 100%） |
 | 八字 | 四柱、十神、藏干/副星、五行统计、纳音、旬空、十二长生、神煞、命宫/胎元/身宫/胎息 | ✅ 传统术数算法 |
-| 八字运势 | 起运、大运、流年、当前大运定位 | ✅ 与 lunar-javascript 29 万例对拍一致 |
+| 八字运势 | 起运、大运、流年、按年或交运日定位大运 | ✅ 与 lunar-javascript 对拍校验 |
 | 奇门遁甲 | 节气定局、三元符头、超接置闰/拆补、地盘三奇六仪、天盘九星转盘、值符值使、八门、八神、空亡、驿马、门迫/击刑/入墓/伏吟/反吟 | ✅ 真实排盘（时家奇门转盘法） |
-| 七政四余 | 日月五星 + 四余的**真实地心黄经黄纬**、十二宫、二十八宿入宿度、庙旺平陷、逆行、相位、合盘评分 | ✅ 天文星历（Meeus + JPL 根数） |
+| 七政四余 | 十一曜星历、十二宫与二十八宿、安命安身、宫主度主、童限大限小限、合盘 | ✅ 天象锚点与古籍盘例 |
 | 报告生成 | 提示词构建 + LLM 生成 + 结构化输出校验（LLM 客户端可注入） | ✅ 未配置 LLM 直接报错（无兜底） |
 
 ## 三条设计约定
@@ -49,7 +49,7 @@ npm install <git-url>            # 或直接从 git 安装
 
 ```bash
 npm install                      # 唯一运行时依赖：lunar-javascript（万年历/节气/农历）
-npm test                         # 53 个用例
+npm test                         # 单元与回归测试
 npm run verify                   # 类型检查 + 自包含的三套全量验证（八字 / 奇门 / 天文）
 npm run verify:calendar          # 可选：与外部基准引擎对拍（路径见「验证」）
 ```
@@ -156,11 +156,15 @@ src/
 │                          渲染器同构输出
 ├─ qizheng/                七政四余（自包含）
 │  ├─ astro/julian.js      儒略日 / ΔT / 黄赤交角 / 岁差 / 坐标换算
+│  ├─ astro/precision.js   力学时换算与 Astronomy Engine 地心坐标
+│  ├─ astro/mansion-stars.js  二十八宿距星赤经、赤纬与自行
 │  ├─ astro/sun.js         太阳视黄经
 │  ├─ astro/moon.js        太阴黄经黄纬
 │  ├─ astro/planets.js     五星地心位置、逆行判定
 │  ├─ astro/remainders.js  四余（罗睺 / 计都 / 月孛 / 紫气）
 │  ├─ mansions.js          二十八宿宿度表、十二宫 / 十二次
+│  ├─ natal.js             安命安身、宫主度主、童限大限小限
+│  ├─ shoushi.js           授时历黄道宿度与十二次宫界
 │  └─ chart.js             星盘组装、相位、合盘评分
 ├─ report/                 内容层（唯一会联网的部分）
 │  ├─ llm.js               LLM 客户端：OpenAI 兼容协议 / 环境变量 / 可注入
@@ -252,7 +256,8 @@ hidden[{ gan, wuXing, tenGod }], naYin, xun, xunKong, xunKongText, diShi }`。
 |---|---|
 | `baziYun(chart, opts?)` | `{ sex, forward, sect, qiYun, startSolar, startAgeText, daYun[] }` |
 | `daYunOfYear(yun, year)` | 该年所处的大运项（含该运的流年列表） |
-| `qiYun(dateStr, timeStr, forward, sect?)` | `{ forward, year, month, day, startSolar, sect }` |
+| `daYunOfDate(yun, date)` | 按公历日定位大运，交运当天进入新运 |
+| `qiYun(dateStr, timeStr, forward, sect?)` | `{ forward, year, month, day, hour, startSolar, sect }` |
 | `adjacentJie(dateStr, timeStr?)` | `{ prev, next }`（前后"节"及其精确时刻，起运折算用） |
 | `naYin(gz)` / `naYinWuXing(gz)` / `NAYIN` | 纳音 |
 | `xunShou(gz)` / `xunOf(gz)` / `xunKong(gz)` / `xunKongText(gz)` | 旬首与旬空 |
@@ -263,6 +268,7 @@ hidden[{ gan, wuXing, tenGod }], naYin, xun, xunKong, xunKongText, diShi }`。
 
 `baziYun` 选项：`{ sex, sect: 1 \| 2, daYunCount = 10, liuNianPerDaYun = 10, untilYear }`。
 `sex` 缺省取 `chart.input.sex`；都没有则抛 `TypeError`。
+大运项的 `startDate` / `endDate` 是含首尾的公历日期区间。流年列表按 `startYear` / `endYear` 归属并截断。
 
 ### 奇门遁甲（`mingli-core/qimen`）
 
@@ -270,7 +276,7 @@ hidden[{ gan, wuXing, tenGod }], naYin, xun, xunKong, xunKongText, diShi }`。
 |---|---|
 | `qimenPan({ date, time \| hour \| minute }, opts?)` | 完整盘面 |
 | `qimenPanByNumber(number, input, opts?)` | 报数起局（1-9 定局，符使仍按实际时辰） |
-| `dingJu(dateStr, timeStr?, opts?)` | 定局结果 `{ term, usedTerm, yuan, fuTou, chaoshenDays, relation, leap, dun, yang, ju, method }` |
+| `dingJu(dateStr, timeStr?, opts?)` | 定局结果 `{ judgeDate, term, usedTerm, yuan, fuTou, chaoshenDays, relation, leap, dun, yang, ju, method }` |
 | `fuTou(dateStr)` | `{ gz, date, yuan, yuanName, daysBefore }` |
 | `earthPlate(ju, yang)` | 地盘 `{ 宫号: 干 }` |
 | `toRendererBoard(pan)` | 9 宫数组（与结果页渲染器同构，前端零改动） |
@@ -279,36 +285,58 @@ hidden[{ gan, wuXing, tenGod }], naYin, xun, xunKong, xunKongText, diShi }`。
 | `PALACE_WUXING` / `DOOR_WUXING` / `JI_XING` / `RU_MU` / `ZHI_PALACE` | 宫门五行、击刑、入墓、地支落宫 |
 
 `qimenPan` 选项：`{ method: "拆补" \| "置闰", ju, dun, lateZiHour }`。
+时间支持 `HH:mm:ss`，省略秒时取该分钟的起点。晚子时仅推进术数日界，交节按原输入时刻比较。
 
 盘面字段：`date`、`judgeDate`（晚子时归次日后的实际起局日）、`lateZiHour`、`time`、`dayGZ`、`hourGZ`、
 `xunShou`、`xunYi`、`dun`、`yang`、`ju`、`yuan`、`method`、`term`、`usedTerm`、`relation`、
-`chaoshenDays`、`leap`、`zhiFu{ star, palace, num, seat, seatPalace }`、
-`zhiShi{ door, palace, num }`、`hourGanPalace`、`kong{ zhi, palaces }`、`yiMa{ zhi, num, palace }`、
+`chaoshenDays`、`leap`、`zhiFu{ star, palace, num, seat, seatPalace, landingNum, landingPalace }`、
+`zhiShi{ door, palace, num, landingNum, landingPalace }`、`hourGanPalace`、`kong{ zhi, palaces }`、`yiMa{ zhi, num, palace }`、
 `cells[9]`、`byNum`（按宫号取）。
+值符和值使的 `num`、`palace` 为原宫，`landingNum`、`landingPalace` 为转盘后的落宫。
 
-`cells[]`：`{ num, gong, star, starJi, door, shen, earthGan, skyGan, kong, menPo, menZhi, jiXing, ruMu,
-fuYin, fanYin, isCenter, yiMa, labels }`——`labels` 是中文标记（空亡/门迫/击刑/入墓/伏吟/反吟/驿马/值符/时干）。
+`cells[]` 中的 `guestStar`、`guestSkyGan` 表示随天芮转动的天禽和中五天盘干。中五宫保留地盘干。
+`labels` 是中文标记（空亡/门迫/击刑/入墓/伏吟/反吟/驿马/值符/值使/时干）。
 
 ### 七政四余（`mingli-core/qizheng`）
 
 | API | 返回 |
 |---|---|
-| `qizhengChart({ date, time \| hour \| minute, tz? })` | 星盘（11 曜） |
+| `qizhengChart({ date, time \| hour \| minute, tz? })` | 星盘（11 曜），`time` 支持到秒，`natal` 包含命身、十二人事宫、童限和大限 |
+| `qizhengNatal({ sunLongitude, moonLongitude, hour, t? })` | 用已知黄经、当地小时和儒略世纪数直接排命身 |
+| `qizhengNatalFromShoushi({ sun, moon, hour })` | 用古籍日月的 `{ mansion, degree }` 复算授时历命盘和行限 |
+| `qizhengLimitAtAge(natal, age)` | 查询童限、大限及行度宫主与度主，支持半岁 |
+| `qizhengMinorLimit(natal, birthYearBranch, yearBranch)` | 给定生年支与流年支查询小限宫 |
 | `aspectsBetween(a, b)` | `[{ a, b, aspect, angle, orb, exact }]` |
 | `synastry(a, b)` | `{ totalScore, dimensionScore[5], aspects, keyAspects, aspectCount, summary }` |
 | `sunLongitude(jdUT)` / `moonLongitude(jdUT)` / `planetLongitude(name, jdUT)` | 黄经（度） |
 | `planetGeocentric(name, jdTT)` / `isRetrograde(name, jdTT)` | 地心位置 / 逆行判定 |
 | `fourRemainders(jdTT)` | `{ 罗睺, 计都, 月孛, 紫气 }` |
-| `mansionOf(longitude, t)` / `mansionBoundaries(t)` / `signOf(longitude)` | 入宿 / 宿界 / 入宫 |
+| `mansionOf(longitude, t, tolerance?)` / `mansionBoundaries(t)` / `signOf(longitude, tolerance?)` | 入宿 / 宿界 / 入宫，可传非负角度容差查询临界 |
 | `setMansionTable(table)` / `resetMansionTable()` / `getMansionTable()` | 替换 / 复位宿度表 |
 | `setZiQiConfig(cfg)` / `getZiQiConfig()` | 紫气约定（周期 / 方向 / 历元） |
 | `julianDay` / `julianDayFromLocal` / `fromJulianDay` / `centuries` / `deltaT` / `obliquity` / `precessLongitude` / `eclipticToEquatorial` / `angularDistance` / `norm360` | 时间与坐标基础 |
 | `DIGNITY` / `ASPECTS` / `ASPECT_WEIGHT` / `SYNASTRY_RULES` / `PLANET_NAMES` / `ELEMENTS` / `TWELVE_SIGNS` / `TWELVE_CI` / `MANSIONS_J2000` | 庙旺表、相位、权重、合盘规则、行星根数、宿度表 |
 
-星盘字段：`input{ date, time, tz }`、`julianDayUT`、`deltaTSeconds`、`obliquity`、`bodies[11]`、
-`byName`（按曜名取）、`日曜`、`月曜`、`elongation`（日月黄经差）。
-`bodies[]`：`{ body, isRemainder, longitude, latitude, sign, signCi, signDegree, mansion, mansionDegree,
-mansionStar, retrograde, dignity, ra, dec, distanceKm? / distanceAu? }`。`tz` 默认 `+8`。
+星盘返回 `input`、儒略日、ΔT、黄赤交角、`bodies[11]`、`byName`、`日曜`、`月曜`、月日黄经差 `elongation` 和 `natal`。
+各曜的 `palaceBranch`、`palaceLord`、`mansionLord` 对应宫支、宫主和度主。`tz` 默认 `+8`。
+缺省出生时刻时，按午时暂排并在 `input.timeAssumed` 中标记。
+
+各曜的 `signBoundary`、`mansionBoundary` 提供最近界线的黄经 `longitude`、距离 `distance` 和相邻宫宿 `adjacent`。
+距离进入容差时，`nearBoundary` 为真，盘面仍保留模型给出的宫宿，报告会提示临界。
+`longitude` 用计算原值归类，宫度和宿度的显示舍入在上界前收住。
+`julianDayTT` 和 `ttOffsetSeconds` 记录实际用于星历的时间换算。
+
+```js
+import { qizhengChart, qizhengLimitAtAge, qizhengMinorLimit } from "mingli-core/qizheng";
+
+const { natal } = qizhengChart({ date: "1995-08-15", time: "14:30", tz: 8 });
+console.log(natal.ming, natal.shen);
+console.log(qizhengLimitAtAge(natal, 18)); // 出生记一岁，这盘 18 岁交相貌限
+console.log(qizhengMinorLimit(natal, "亥", "午"));
+```
+
+现代盘用回归黄道 360°，授时复算用角初起 365.2575 古度。行限取出生记一岁，区间含起岁，至交下一限前为止。
+底本、换算规则和算例见原理文档的「安命、安身与行限」。
 
 ### 报告生成（`mingli-core/report`）
 
@@ -325,7 +353,11 @@ mansionStar, retrograde, dignity, ra, dec, distanceKm? / distanceAu? }`。`tz` �
 | `REPORT_SHAPES` / `BAZI_SHAPE` / `QIMEN_SHAPE` / `QIZHENG_SHAPE` | 结构描述表 |
 | `MingliReportError` / `LlmNotConfiguredError` / `ReportShapeError` | 错误类型 |
 
-`opts` 只有 `{ llm }`：未传则用 `setDefaultLlmClient()` 注入的客户端，其次按环境变量惰性构造。
+八字报告支持通过 `opts.sect` 选择起运折算，返回 `currentLuck` 记录报告时刻的运段及按立春时刻换算的流年。七政四余报告要求双方出生日期有效，
+其 `relationship` 中的综合分和维度分与 `synastry` 一致，解读由模型生成。出生时刻缺省时以午时暂排，两处同时返回 `estimated` 与 `assumedPeople`。
+流曜返回 `transits.signBoundaries` 及供结果页显示的 `trendAnalysis.transitNote`。
+
+`opts.llm` 未传时，使用 `setDefaultLlmClient()` 注入的客户端，其次按环境变量惰性构造。三类报告均可用 `opts.now` 固定报告时刻。自定义客户端的 `json` 可从第三个参数读取确定性排盘上下文。
 **没有 `forceTemplate` 这类选项**——报告不做兜底。
 
 报告入参：
@@ -349,8 +381,7 @@ mansionStar, retrograde, dignity, ra, dec, distanceKm? / distanceAu? }`。`tz` �
 **输入格式**：`date` 必须是 `YYYY-MM-DD`（严格，`2026-2-10` 会抛错），`time` 是 `HH:mm`。
 算法层不做"猜你想要"的修正——非法输入直接抛 `TypeError` / `RangeError`。
 
-**时区**：八字与奇门用本地日期时间，不做时区换算；七政四余的星历需要真实时刻，
-按 `tz`（默认 `+8`）换算成世界时，跨时区用户务必显式传 `tz`。
+**时区**：八字与奇门的显式日期时间按输入读取。奇门报告缺省时取北京时间到秒，七政四余报告的流曜也取实际报告时刻并附北京时间。七政四余命盘按 `tz`（默认 `+8`）换算成世界时，跨时区用户需显式传 `tz`。
 
 **口径都是显式选项**，不做隐式猜测：
 
@@ -417,8 +448,7 @@ setLookups({
 resetLookups();   // 复位为内置语料
 ```
 
-**并发与缓存**：算法层是纯函数、无共享可变状态，可并发调用；节气表按年缓存
-（`clearJieQiCache()` 可清空），同年反复排盘不会重复计算。
+**缓存与配置**：节气表按年缓存，可用 `clearJieQiCache()` 清空。节气表、日签色组、自订语料和宿表的查询结果是独立快照。替换语料、宿表及紫气配置在当前进程全局生效，适合在进程初始化阶段设置。
 
 ## 术数原理与实现（另见文档）
 
@@ -429,30 +459,36 @@ README 只讲这个库怎么装、怎么调、结构如何。**每套术数本�
 | 日签（黄历） | 以日干支与月建（建除）定当日的冲煞、宜忌、气场等 | 规则 + 查表 + 日期种子确定性抽样 |
 | 八字 | 以出生时刻的四柱干支为基准，用十神与五行生克推演大运流年 | 规则 + 表驱动；与独立命理库逐例对拍 |
 | 奇门遁甲 | 以时辰定局、以九宫方位布局，用星、门、神、三奇六仪描述态势与应期 | 纯规则实现（转盘与飞布）；用结构不变量验证 |
-| 七政四余 | 以日月五星加四余在黄道十二宫、二十八宿的真实位置论命 | 天文数值计算（Meeus 级数 + JPL 根数）；用天象锚点验证 |
+| 七政四余 | 以日月五星加四余在黄道十二宫、二十八宿的位置排盘 | Astronomy Engine 离线星历，JPL Horizons 独立对拍 |
 ## 精度
 
-| 对象 | 精度 | 依据 |
-|---|---|---|
-| 太阳视黄经 | 最大偏差 **0.0094°**（2323 个节气时刻） | 节气定义本身即太阳黄经 15° 整数倍 |
-| 月亮黄经 | 日月食时刻偏差 **0.019°–0.086°**（≈ 2–5 分钟） | 4 次真实日月食时刻 |
-| 五星 | 黄经 ~1–2 角分（1800–2050） | JPL 近似根数；4 个真实入宫事件全部吻合 |
-| 四余（罗睺/计都/月孛） | 平均轨道量 | 交点 18.6 年逆行、近地点 8.85 年顺行 |
-| ΔT | 1972–2025 用实测值（误差 < 0.1 秒），2026 起为连续性修正后的外推 | 与 IERS/USNO 公布值逐点核对 |
-| 二十八宿宿度 | 距星近似黄经，约 ±1°；可按流派整表替换 | `setMansionTable()` |
+1900–2100 年取 113 个时刻，和 JPL Horizons 的地心当日黄道经纬对拍。下表是 791 条记录中的实测最大偏差和盘面的黄经临界预警阈值，单位均为度。 [JPL Horizons 观测量 31](https://ssd.jpl.nasa.gov/horizons/manual.html#obsquan)
+
+| 七曜 | 黄经最大差 | 黄纬最大差 | 入宫预警阈值 |
+|---|---:|---:|---:|
+| 太阳 | 0.000381 | 0.000479 | 0.001 |
+| 太阴 | 0.001153 | 0.000311 | 0.003 |
+| 水星 | 0.001710 | 0.001684 | 0.004 |
+| 金星 | 0.005381 | 0.002293 | 0.012 |
+| 火星 | 0.003186 | 0.002875 | 0.008 |
+| 木星 | 0.002484 | 0.003209 | 0.006 |
+| 土星 | 0.002831 | 0.005969 | 0.006 |
+
+入宿预警在对应的入宫阈值上加 0.003°，覆盖距星宿界模型的取位余量。预警阈值基于样本和模型留量。四余按平均轨道或传统约定计算，各曜结果中的 `longitudeTolerance` 为 `null`。
 
 ## 验证
 
 ```bash
-npm test              # 53 用例（真实线上样本、手工可验算样本、已知天象锚点）
-npm run verify        # 自包含的三套全量验证
+npm test              # 古籍盘例、边界回归、线上样本、天象锚点
+npm run verify        # 类型、八字、奇门、天文和 Horizons 离线对拍
 ```
 
 | 验证脚本 | 规模 | 结果 |
 |---|---|---|
-| `verify:bazi` 与 lunar-javascript 对拍 | 1900–2100：**26696** 个出生时刻 × 2 性别（四柱/纳音/旬空/长生/命宫/起运/大运/流年） | ✅ 293656 项完全一致 |
-| `verify:qimen` 排盘结构不变量 | 1900–2100 每 7 小时一盘：**251706** 盘 | ✅ 4279002 项不变量全部成立 |
+| `verify:bazi` 与 lunar-javascript 对拍 | 1900–2100：**26696** 个出生时刻 × 2 性别，含两种起运折算与交运日 | 400440 项一致 |
+| `verify:qimen` 排盘结构不变量 | 1900–2100 每 7 小时一盘，拆补、置闰各 **251706** 盘 | 各 5537532 项通过 |
 | `verify:astro` 天文独立性检验 | 1900–2100：节气、日月食、行星物理约束与锚点 | ✅ 全部通过 |
+| `verify:horizons` JPL 独立对拍 | 113 时刻 × 七曜，逐条查经纬和宫宿 | 791 条通过，1 个宫位分歧明确标为临界 |
 | `verify:calendar`（可选）与基准引擎对拍 | 1900–2100：日签 **73414 天** 全字段 + 四柱 **440484 组** | ✅ 513898 项逐字节一致 |
 
 `verify:calendar` 属于可选步骤——它需要一个外部基准引擎作为真值源，路径通过环境变量
@@ -462,13 +498,12 @@ npm run verify        # 自包含的三套全量验证
 MINGLI_BASELINE_ENGINE=/path/to/calendar-engine.mjs npm run verify:calendar
 ```
 
-奇门的结构不变量包括：九宫各藏一干且恰为六仪三奇排列、九星/八门/八神各出现一次、
-**值符星必落时干宫**（值符随时干）、值使门即值符宫之门、局数与节气三元表一致、
-值符宫与旬首六仪落宫一致、空亡二支与驿马落宫有效。
+奇门的结构检查包括地盘九干、天盘九星和九干、八门、八神、天禽寄宫、值符随时干、
+值使按九宫数时、空亡及驿马。单元测试另有古籍盘例和晚子时交节复现样本。
 
 ### 为什么这些数字可信
 
-四套校验各自盯住一个**外部真值源**，而不是自己对自己的输出做回归：
+验证脚本使用以下参照：
 
 | 校验 | 真值来源 | 能证伪什么 |
 |---|---|---|
@@ -476,6 +511,7 @@ MINGLI_BASELINE_ENGINE=/path/to/calendar-engine.mjs npm run verify:calendar
 | 八字对拍 | lunar-javascript（独立实现的权威万年历/命理库） | 大运顺逆、起运折算、纳音、旬空、长生、命宫是否算错 |
 | 奇门不变量 | 排盘规则本身（值符随时干、九宫各藏一干、星门神各一次…） | 转盘/飞布/跳中宫等结构性错误 |
 | 天文检验 | 节气（太阳黄经 15° 整数倍的定义）、真实日月食时刻、真实行星入宫事件 | 星历公式、ΔT、岁差、参考系错误 |
+| Horizons 对拍 | 地心当日黄道经纬，输出量 31 | 星位偏差和临界归属 |
 
 其中天文那一套是最"硬"的：节气的定义就是太阳视黄经走到 15° 的整数倍，所以拿 lunar-javascript
 给出的**精确交节时刻**反查太阳黄经，偏差必须趋近 0——这是无法靠"自己抄自己"通过的检验。
@@ -489,15 +525,15 @@ MINGLI_BASELINE_ENGINE=/path/to/calendar-engine.mjs npm run verify:calendar
 | 节气时刻的太阳黄经 = 15° 整数倍（偏差 < 0.05°） | `qizheng.test.js` | 儒略日、ΔT、太阳公式、参考系出错 |
 | 日月食时刻的日月黄经差 = 0° / 180°（偏差 < 0.5°） | `qizheng.test.js` | 月亮周期项、章动与附加项缺失 |
 | ΔT 与公布实测值一致（< 0.5 秒）且 1972–2200 无跳变 | `qizheng.test.js` | 分段区间取错、段间不连续 |
-| 外行星入宫锚点（土星入双鱼、木星入双子等） | `qizheng.test.js` | 五星根数漏加岁差 |
+| 木星由金牛入双子、太阴由尾宿入箕宿、闰秒换算 | `qizheng-horizons.test.js` | 实际跨界、邻宫邻宿、显示进位与时间换算 |
 | 奇门：值符随时干、九宫各藏一干、星门神各一次 | `qimen.test.js` + `parity-qimen.mjs` | 转盘偏移、跳中宫、旬首取错 |
 | 八字：起运/大运/纳音/旬空/长生与 lunar-javascript 一致 | `parity-bazi.mjs` | 顺逆判定、折算公式、表数据错位 |
 | 未配置 LLM 必须抛 `LlmNotConfiguredError` | `report.test.js` | 又退回"静默产出兜底内容" |
 
 ## 能力边界
 
-- **奇门**：实现的是时家奇门转盘法（拆补 / 置闰两种定局）；飞盘法、法术奇门等不在范围内。派别差异通过 `method` 与返回值中的超神天数暴露。
-- **七政四余**：宿度用距星近似表（±1°），历代官宿度不同；紫气是约定点。要贴合特定流派请替换宿度表与紫气参数。
+- **奇门**：时家转盘支持拆补与《遁甲演义》口径的置闰。置闰以 1598-11-25 大雪上元为起算点，按本库定气节气连续排局，中五寄坤。出处与验算盘例见原理文档。
+- **七政四余** · 现代盘宿界取星表距星的当日真黄道黄经，紫气采用约定配置。古籍复算接收书中日月入宿度，使用授时历的不等宽宫界。
 - **地点**：星历按时区偏移（默认 +8）换算，**未内置城市 → 时区映射**；不做地平坐标，因此不需要经纬度。
 - **未包含**：紫微斗数、六壬、择日；神煞只收录各派一致的常用项。
 
@@ -508,9 +544,11 @@ MINGLI_BASELINE_ENGINE=/path/to/calendar-engine.mjs npm run verify:calendar
 | `tools/parity-bazi.mjs` | 与 lunar-javascript 对拍八字扩展（四柱/纳音/旬空/长生/命宫/起运/大运/流年） | 自包含 |
 | `tools/parity-qimen.mjs` | 奇门排盘结构不变量自检（值符随时干、九宫各藏一干、星门神各一次……） | 自包含 |
 | `tools/verify-astro.mjs` | 天文独立性检验（节气黄经、日月食时刻、行星物理约束与入宫锚点） | 自包含 |
+| `tools/verify-horizons.mjs` | 与 JPL Horizons 独立对拍 | 仓库内的 `test/fixtures/horizons.json` |
+| `tools/build-horizons-fixtures.mjs` | 刷新 JPL 对拍数据 | NASA/JPL Horizons API |
 | `tools/parity-check.mjs` | 与外部基准引擎对拍历法 / 日签 / 四柱 | 需 `MINGLI_BASELINE_ENGINE` |
 | `tools/build-lookups.mjs` | 由 lookups.json 重新生成 `src/data/lookups.js` | 需源文件路径 |
-| `test/*.test.js` | 53 个用例：真实线上样本、手工可验算样本、已知天象锚点、失败语义 | `npm test`（node --test） |
+| `test/*.test.js` | 古籍盘例、边界回归、真实线上样本、已知天象锚点、失败语义 | `npm test`（node --test） |
 | `test/types/usage.ts` | 类型声明检查：用 `tsc --strict` 编译一份覆盖主要 API 的调用样例 | `npm run verify:types` |
 
 各工具的验证规模与结果见上一节「验证」。

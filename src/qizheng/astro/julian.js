@@ -8,7 +8,11 @@ export const DEG = Math.PI / 180;
 
 export const sinD = (deg) => Math.sin(deg * DEG);
 export const cosD = (deg) => Math.cos(deg * DEG);
-export const norm360 = (deg) => ((deg % 360) + 360) % 360;
+export function norm360(deg) {
+  const wrapped = deg % 360;
+  if (wrapped === 0) return 0;
+  return wrapped < 0 ? (wrapped + 360) % 360 : wrapped;
+}
 
 /**
  * 公历（格里历）日期 → 儒略日。
@@ -30,21 +34,26 @@ export function julianDay(year, month, day) {
 
 /** 儒略日 → 公历日期时间（世界时） */
 export function fromJulianDay(jd) {
-  const z = Math.floor(jd + 0.5);
-  const f = jd + 0.5 - z;
+  if (!Number.isFinite(jd)) throw new RangeError("儒略日须为有限数值");
+  const civilDay = jd + 0.5;
+  const midnight = Math.floor(civilDay);
+  const minutesPerDay = 24 * 60;
+  // Exact half-minute clock readings may fall below the tie when stored as a floating-point JD.
+  const halfUlpMinutes = 2 ** (Math.floor(Math.log2(Math.abs(civilDay))) - 53) * minutesPerDay;
+  const roundedMinutes = Math.round((civilDay - midnight) * minutesPerDay + halfUlpMinutes);
+  const z = midnight + Math.floor(roundedMinutes / minutesPerDay);
+  const minutes = roundedMinutes % minutesPerDay;
   const alpha = Math.floor((z - 1867216.25) / 36524.25);
   const a = z + 1 + alpha - Math.floor(alpha / 4);
   const b = a + 1524;
   const c = Math.floor((b - 122.1) / 365.25);
   const d = Math.floor(365.25 * c);
   const e = Math.floor((b - d) / 30.6001);
-  const dayWithFrac = b - d - Math.floor(30.6001 * e) + f;
-  const day = Math.floor(dayWithFrac);
+  const day = b - d - Math.floor(30.6001 * e);
   const month = e < 14 ? e - 1 : e - 13;
   const year = month > 2 ? c - 4716 : c - 4715;
-  const hourFrac = (dayWithFrac - day) * 24;
-  const hour = Math.floor(hourFrac);
-  const minute = Math.round((hourFrac - hour) * 60);
+  const hour = Math.floor(minutes / 60);
+  const minute = minutes % 60;
   return { y: year, m: month, d: day, hour, minute };
 }
 

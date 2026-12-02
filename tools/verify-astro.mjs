@@ -159,7 +159,7 @@ console.log(
 const chart = qizhengChart({ date: "1995-08-15", time: "14:30" });
 check(chart.bodies.length === 11, `七政四余应为 11 曜，实为 ${chart.bodies.length}`);
 check(chart.bodies.every((b) => b.sign && b.mansion && Number.isFinite(b.longitude)), "排盘存在缺失字段");
-const rem = fourRemainders(centuries(chart.julianDayUT));
+const rem = fourRemainders(chart.julianDayTT);
 check(angularDistance(rem.罗睺, rem.计都) > 179.9, "罗睺与计都应相距 180°");
 console.log(
   `[astro] 排盘示例 1995-08-15 14:30 → ` +
